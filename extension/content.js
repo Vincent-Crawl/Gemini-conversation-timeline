@@ -1,0 +1,469 @@
+class TimelineManager {
+    constructor() {
+        this.scrollContainer = null;
+        this.conversationContainer = null;
+        this.markers = [];
+        this.displayMarkers = [];
+        this.activeTurnId = null;
+        this.ui = { timelineBar: null, tooltip: null };
+        this.intersectionObserver = null;
+        this.conversationId = null;
+        this.starred = new Set();
+        this.markerMap = new Map();
+        this.longPressTimer = null;
+        this.longPressTriggered = false;
+        this.lastUserTurnCount = -1;
+        this.pollingInterval = null;
+        this.userTurnSelector = null;
+        this.isProgrammaticScroll = false;
+        this.debouncedRecalculate = this.debounce(this.recalculateAndRenderMarkers, 750);
+        this.boundCloseMenuOnClickOutside = null;
+    }
+
+    async init() {
+        console.log("Timeline: Initializing...");
+        const elementsFound = await this.findCriticalElements();
+        if (!elementsFound) {
+            console.log("Timeline: Critical elements not found after trying all known selectors. Aborting.");
+            return;
+        }
+        this.injectTimelineUI();
+        this.setupEventListeners();
+        this.setupIntersectionObserver();
+        this.conversationId = this.extractConversationIdFromPath(location.pathname);
+        this.loadStars();
+        this.debouncedRecalculate();
+        this.startPolling();
+        console.log(`Timeline: Initialized successfully using selector: '${this.userTurnSelector}'`);
+    }
+
+    async findCriticalElements() {
+        const potentialSelectors = ['div.user-query-container', 'user-query'];
+        for (const selector of potentialSelectors) {
+            const firstTurnElement = await this.waitForElement(selector, 2000);
+            if (firstTurnElement) {
+                this.userTurnSelector = selector;
+                this.conversationContainer = firstTurnElement.closest('.chat-history');
+                if (!this.conversationContainer) return false;
+                let parent = this.conversationContainer;
+                while (parent) {
+                    const style = window.getComputedStyle(parent);
+                    if (style.overflowY === 'auto' || style.overflowY === 'scroll') {
+                        this.scrollContainer = parent;
+                        break;
+                    }
+                    parent = parent.parentElement;
+                }
+                if (!this.scrollContainer) this.scrollContainer = document.querySelector('main');
+                return this.conversationContainer && this.scrollContainer;
+            }
+        }
+        return false;
+    }
+     
+    recalculateAndRenderMarkers() {
+        if (!this.conversationContainer || !this.ui.timelineBar || !this.userTurnSelector) return;
+        const userTurnElements = Array.from(this.conversationContainer.querySelectorAll(this.userTurnSelector));
+        const totalTurns = userTurnElements.length;
+        if (totalTurns === this.lastUserTurnCount && this.lastUserTurnCount !== 0) return;
+        this.lastUserTurnCount = totalTurns;
+        if (totalTurns === 0) { this.ui.timelineBar.innerHTML = ''; return; }
+        console.log(`Timeline: DOM has settled with ${totalTurns} turns. Re-rendering.`);
+        this.ui.timelineBar.innerHTML = ''; 
+        this.markerMap.clear();
+        this.markers = userTurnElements.map((el, index) => {
+            const container = el.closest('.conversation-turn') || el.closest('.conversation-container');
+            if (!container) return null;
+            let id = container.id || `marker-${Math.random().toString(36).substr(2, 9)}`;
+            container.id = id;
+            let n = 0.5;
+            if (totalTurns > 1) { const ratio = index / (totalTurns - 1); n = 0.05 + (ratio * 0.90); }
+            const summaryText = el.textContent || '';
+            const m = { id, element: el, summary: this.normalizeText(summaryText), n, dotElement: null, starred: this.starred.has(id), clusterSize: 1, clusteredMarkers: [] };
+            this.markerMap.set(m.id, m);
+            return m;
+        }).filter(Boolean);
+         
+        const displayMarkers = [];
+        let lastN = -Infinity;
+        const minVSeparation = 0.035;
+
+        this.markers.forEach(marker => {
+            if ((lastN === -Infinity) || (marker.n - lastN > minVSeparation)) {
+                marker.clusterSize = 1;
+                marker.clusteredMarkers = [];
+                displayMarkers.push(marker);
+                lastN = marker.n;
+            } else {
+                const lastDisplayMarker = displayMarkers[displayMarkers.length - 1];
+                if (lastDisplayMarker) {
+                    if (lastDisplayMarker.clusterSize === 1) {
+                        lastDisplayMarker.clusteredMarkers.push(lastDisplayMarker);
+                    }
+                    lastDisplayMarker.clusteredMarkers.push(marker);
+                    lastDisplayMarker.clusterSize++;
+                }
+            }
+        });
+        
+        this.displayMarkers = displayMarkers;
+
+        this.displayMarkers.forEach(marker => {
+            const dot = document.createElement('button');
+            dot.className = 'timeline-dot';
+            dot.dataset.targetTurnId = marker.id;
+            dot.style.top = `calc(${marker.n * 100}% - var(--timeline-dot-size) / 2)`;
+            
+            if (marker.clusterSize > 1) dot.classList.add('clustered');
+            
+            this.ui.timelineBar.appendChild(dot);
+            
+            marker.dotElement = dot;
+        });
+        this.updateIntersectionObserverTargets();
+        this.updateAllMarkersUI();
+    }
+
+    startPolling() {
+        this.stopPolling();
+        this.pollingInterval = setInterval(() => {
+            if (!this.conversationContainer || !this.userTurnSelector) return;
+            const currentTurnCount = this.conversationContainer.querySelectorAll(this.userTurnSelector).length;
+            if (currentTurnCount !== this.lastUserTurnCount) {
+                this.debouncedRecalculate();
+            }
+        }, 1000);
+    }
+     
+    setupEventListeners() {
+        this.onTimelineBarClick = (e) => {
+            const dot = e.target.closest('.timeline-dot');
+            if (dot && !this.longPressTriggered) {
+                const targetId = dot.dataset.targetTurnId;
+                const marker = this.displayMarkers.find(m => m.id === targetId);
+
+                if (!marker) return;
+
+                if (marker.clusterSize > 1) {
+                    this.hideTooltip();
+                    this.showClusterMenu(marker, dot);
+                    return;
+                }
+                
+                const userQueryElement = marker.element;
+                const targetElement = userQueryElement ? (userQueryElement.closest('.conversation-turn') || userQueryElement.closest('.conversation-container')) : null;
+
+                if (targetElement && document.body.contains(targetElement)) {
+                    this.isProgrammaticScroll = true;
+                    this.activeTurnId = targetId;
+                    this.updateAllMarkersUI();
+                    targetElement.scrollIntoView({ behavior: 'instant', block: 'start' });
+                    if (this.scrollContainer) {
+                        this.scrollContainer.scrollBy({ top: -80, behavior: 'instant' });
+                    }
+                    setTimeout(() => { this.isProgrammaticScroll = false; }, 100);
+                } else {
+                   console.warn(`Timeline: Could not find target element for ID ${targetId}. Forcing a recalculation.`);
+                   this.lastUserTurnCount = -1;
+                   this.recalculateAndRenderMarkers();
+                }
+            }
+        };
+
+        this.ui.timelineBar.addEventListener('pointerdown', (e) => {
+            const dot = e.target.closest('.timeline-dot');
+            if (dot) {
+                // --- BUG FIX: Reset the long-press flag at the beginning of every press ---
+                this.longPressTriggered = false;
+
+                const targetId = dot.dataset.targetTurnId;
+                const marker = this.displayMarkers.find(m => m.id === targetId);
+                
+                if (marker && marker.clusterSize > 1) {
+                    this.longPressTimer = setTimeout(() => {
+                        this.longPressTriggered = true;
+                        this.hideTooltip();
+                        this.showClusterMenu(marker, dot);
+                    }, 500);
+                    return;
+                }
+
+                this.longPressTimer = setTimeout(() => {
+                    this.longPressTriggered = true;
+                    this.toggleStar(targetId);
+                }, 500);
+            }
+        });
+        
+        this.onPointerUp = () => clearTimeout(this.longPressTimer);
+        this.ui.timelineBar.addEventListener('click', this.onTimelineBarClick);
+        this.ui.timelineBar.addEventListener('pointerup', this.onPointerUp);
+        this.ui.timelineBar.addEventListener('pointerleave', this.onPointerUp);
+        this.ui.timelineBar.addEventListener('mouseover', (e) => { if (e.target.closest('.timeline-dot')) this.showTooltipForDot(e.target.closest('.timeline-dot')); });
+        this.ui.timelineBar.addEventListener('mouseout', () => this.hideTooltip());
+        window.addEventListener('resize', this.debouncedRecalculate);
+    }
+     
+    debounce(func, wait) {
+        let timeout;
+        return (...args) => {
+            clearTimeout(timeout);
+            timeout = setTimeout(() => func.apply(this, args), wait);
+        };
+    }
+
+    setupIntersectionObserver() {
+        if (!this.scrollContainer) { console.error("Timeline: Cannot setup IntersectionObserver, scroll container not found."); return; }
+        this.intersectionObserver = new IntersectionObserver(entries => {
+            if (this.isProgrammaticScroll) return;
+            let topMostVisibleEntry = null;
+            let minTop = Infinity;
+            entries.forEach(entry => {
+                if (entry.isIntersecting) {
+                    const top = entry.boundingClientRect.top;
+                    if (top < minTop) { minTop = top; topMostVisibleEntry = entry; }
+                }
+            });
+            if (topMostVisibleEntry) {
+                const visibleElement = topMostVisibleEntry.target;
+                let newActiveId = null;
+                for (const [id, marker] of this.markerMap.entries()) {
+                    if (marker.element === visibleElement) { newActiveId = id; break; }
+                }
+                if (newActiveId && newActiveId !== this.activeTurnId) {
+                    this.activeTurnId = newActiveId;
+                    this.updateAllMarkersUI();
+                }
+            }
+        }, { root: this.scrollContainer, threshold: 0.1 });
+        this.updateIntersectionObserverTargets();
+    }
+    
+    showClusterMenu(marker, dotElement) {
+        this.closeClusterMenu();
+
+        const menu = document.createElement('div');
+        menu.className = 'cluster-menu';
+
+        const markersToShow = marker.clusteredMarkers.length > 0 ? marker.clusteredMarkers : [marker];
+
+        markersToShow.forEach(itemMarker => {
+            const menuItem = document.createElement('button');
+            menuItem.className = 'cluster-menu-item';
+            menuItem.textContent = itemMarker.summary.substring(0, 50) + (itemMarker.summary.length > 50 ? '...' : '');
+            if (this.starred.has(itemMarker.id)) {
+                menuItem.classList.add('starred');
+            }
+
+            let itemLongPressTimer = null;
+            let itemLongPressTriggered = false;
+
+            menuItem.addEventListener('pointerdown', () => {
+                itemLongPressTriggered = false;
+                itemLongPressTimer = setTimeout(() => {
+                    itemLongPressTriggered = true;
+                    this.toggleStar(itemMarker.id);
+                    menuItem.classList.toggle('starred', this.starred.has(itemMarker.id));
+                }, 500);
+            });
+
+            menuItem.addEventListener('pointerup', () => {
+                clearTimeout(itemLongPressTimer);
+            });
+            
+            menuItem.addEventListener('click', () => {
+                if (itemLongPressTriggered) return;
+
+                const targetElement = itemMarker.element.closest('.conversation-turn') || itemMarker.element.closest('.conversation-container');
+                if (targetElement) {
+                    this.isProgrammaticScroll = true;
+                    this.activeTurnId = itemMarker.id;
+                    this.updateAllMarkersUI();
+                    targetElement.scrollIntoView({ behavior: 'instant', block: 'start' });
+                    if (this.scrollContainer) {
+                        this.scrollContainer.scrollBy({ top: -80, behavior: 'instant' });
+                    }
+                    setTimeout(() => { this.isProgrammaticScroll = false; }, 100);
+                }
+                this.closeClusterMenu();
+            });
+            menu.appendChild(menuItem);
+        });
+
+        document.body.appendChild(menu);
+
+        const dotRect = dotElement.getBoundingClientRect();
+        const menuRect = menu.getBoundingClientRect();
+        menu.style.top = `${dotRect.top + dotRect.height / 2 - menuRect.height / 2}px`;
+        menu.style.left = `${dotRect.left - menuRect.width - 12}px`;
+        
+        this.boundCloseMenuOnClickOutside = (event) => {
+            if (!menu.contains(event.target) && event.target !== dotElement) {
+                this.closeClusterMenu();
+            }
+        };
+        setTimeout(() => window.addEventListener('click', this.boundCloseMenuOnClickOutside), 0);
+    }
+    
+    closeClusterMenu() {
+        const existingMenu = document.querySelector('.cluster-menu');
+        if (existingMenu) {
+            existingMenu.remove();
+        }
+        if (this.boundCloseMenuOnClickOutside) {
+            window.removeEventListener('click', this.boundCloseMenuOnClickOutside);
+            this.boundCloseMenuOnClickOutside = null;
+        }
+    }
+
+    updateIntersectionObserverTargets() {
+        if (!this.intersectionObserver || !this.conversationContainer || !this.userTurnSelector) return;
+        this.intersectionObserver.disconnect();
+        this.conversationContainer.querySelectorAll(this.userTurnSelector).forEach(el => this.intersectionObserver.observe(el));
+    }
+
+    stopPolling() { if (this.pollingInterval) clearInterval(this.pollingInterval); this.pollingInterval = null; }
+
+    injectTimelineUI() {
+        if (document.querySelector('.gemini-timeline-bar')) return;
+        let timelineBar = document.createElement('div');
+        timelineBar.className = 'gemini-timeline-bar';
+        document.body.appendChild(timelineBar);
+        this.ui.timelineBar = timelineBar;
+        let tooltip = document.createElement('div');
+        tooltip.className = 'timeline-tooltip';
+        document.body.appendChild(tooltip);
+        this.ui.tooltip = tooltip;
+    }
+    
+    updateAllMarkersUI() {
+        if (!this.ui.timelineBar || !this.displayMarkers) return;
+
+        this.displayMarkers.forEach(marker => {
+            if (marker.dotElement) {
+                const isActive = marker.id === this.activeTurnId ||
+                               (marker.clusterSize > 1 && marker.clusteredMarkers.some(m => m.id === this.activeTurnId));
+                marker.dotElement.classList.toggle('active', isActive);
+
+                const isStarred = this.starred.has(marker.id) ||
+                                (marker.clusterSize > 1 && marker.clusteredMarkers.some(m => this.starred.has(m.id)));
+                marker.dotElement.classList.toggle('starred', isStarred);
+            }
+        });
+    }
+
+    waitForElement(selector, timeout = 15000) {
+        return new Promise((resolve) => {
+            let el = document.querySelector(selector);
+            if (el) return resolve(el);
+            const observer = new MutationObserver(() => {
+                el = document.querySelector(selector);
+                if (el) { observer.disconnect(); resolve(el); }
+            });
+            observer.observe(document.body, { childList: true, subtree: true });
+            setTimeout(() => { observer.disconnect(); resolve(document.querySelector(selector)); }, timeout);
+        });
+    }
+
+    normalizeText(text) { return text.replace(/\s+/g, ' ').trim(); }
+    
+    extractConversationIdFromPath(pathname) { return (pathname.match(/\/app\/c\/([^/]+)/) || [])[1] || 'new-chat'; }
+    
+    showTooltipForDot(dot) {
+        const id = dot.dataset.targetTurnId;
+        const marker = this.displayMarkers.find(m => m.id === id);
+        if (marker && marker.summary) {
+            let tooltipText = marker.summary;
+            let prefix = '';
+
+            const isStarred = this.starred.has(marker.id) ||
+                            (marker.clusterSize > 1 && marker.clusteredMarkers.some(m => this.starred.has(m.id)));
+
+            if (isStarred) {
+                prefix += '⭐ ';
+            }
+
+            if (marker.clusterSize > 1) {
+                prefix += `[${marker.clusterSize} messages]\n`;
+            }
+
+            this.ui.tooltip.textContent = prefix + tooltipText;
+            this.ui.tooltip.style.opacity = '1';
+            const dotRect = dot.getBoundingClientRect();
+            this.ui.tooltip.style.top = `${dotRect.top + (dotRect.height / 2) - (this.ui.tooltip.offsetHeight / 2)}px`;
+            this.ui.tooltip.style.left = `${dotRect.left - this.ui.tooltip.offsetWidth - 10}px`;
+        }
+    }
+
+    hideTooltip() { this.ui.tooltip.style.opacity = '0'; }
+    
+    toggleStar(id) {
+        const markerToStar = this.markerMap.get(id);
+        if (!markerToStar) return;
+
+        if (this.starred.has(id)) {
+            this.starred.delete(id);
+            markerToStar.starred = false;
+        } else {
+            this.starred.add(id);
+            markerToStar.starred = true;
+        }
+        this.saveStars();
+        this.updateAllMarkersUI();
+    }
+
+    loadStars() { try { const saved = localStorage.getItem(`geminiTimelineStars:${this.conversationId}`); if (saved) { this.starred = new Set(JSON.parse(saved)); } } catch (e) { this.starred = new Set(); } }
+    
+    saveStars() { try { localStorage.setItem(`geminiTimelineStars:${this.conversationId}`, JSON.stringify(Array.from(this.starred))); } catch (e) { console.error("Failed to save stars:", e); } }
+    
+    destroy() {
+        console.log("Timeline: Destroying instance.");
+        this.stopPolling();
+        this.intersectionObserver?.disconnect();
+        this.ui.timelineBar?.remove();
+        this.ui.tooltip?.remove();
+        window.removeEventListener('resize', this.debouncedRecalculate);
+        this.closeClusterMenu();
+    }
+}
+
+let timelineManagerInstance = null;
+let currentPath = location.pathname;
+
+function isChatRoute(pathname = location.pathname) { return pathname.startsWith('/app'); }
+
+function initializeTimeline() {
+    if (timelineManagerInstance) {
+        timelineManagerInstance.destroy();
+        timelineManagerInstance = null;
+    }
+    document.querySelector('.gemini-timeline-bar')?.remove();
+    document.querySelector('.timeline-tooltip')?.remove();
+    timelineManagerInstance = new TimelineManager();
+    timelineManagerInstance.init().catch(err => console.error("Timeline initialization failed:", err));
+}
+
+function handleNavigation() {
+    if (location.pathname === currentPath) return;
+    currentPath = location.pathname;
+    setTimeout(() => {
+        if (isChatRoute()) {
+            console.log("Timeline: Navigated to a chat route. Re-initializing timeline.");
+            initializeTimeline();
+        } else {
+            console.log("Timeline: Navigated away from chat routes. Destroying timeline.");
+            if (timelineManagerInstance) {
+                timelineManagerInstance.destroy();
+                timelineManagerInstance = null;
+            }
+        }
+    }, 500);
+}
+
+console.log("Timeline: Setting up navigation observer on document title.");
+const navigationObserver = new MutationObserver(handleNavigation);
+navigationObserver.observe(document.querySelector('title'), { childList: true });
+
+if (isChatRoute()) {
+    setTimeout(initializeTimeline, 1500);
+}

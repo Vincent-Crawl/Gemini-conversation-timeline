@@ -1,0 +1,178 @@
+:root {
+    --timeline-dot-color: #D1D5DB;
+    --timeline-dot-active-color: #1a73e8;
+    --timeline-star-color: #F59E0B;
+    --timeline-bar-bg: rgba(240, 240, 240, 0.85);
+    --timeline-dot-size: 10px;
+    --timeline-tooltip-bg: #333;
+    --timeline-tooltip-text: #fff; /* This is for the tooltip only */
+    --timeline-dot-cluster-size: 12px;
+    /* --- NEW: Dedicated text color for UI elements --- */
+    --timeline-main-text-color: #202124; /* Dark text for light theme */
+}
+
+body.dark-theme {
+    --timeline-dot-color: #5f6368;
+    --timeline-dot-active-color: #8ab4f8;
+    --timeline-bar-bg: rgba(30, 30, 30, 0.85);
+    --timeline-tooltip-bg: #f0f0f0;
+    --timeline-tooltip-text: #202124; /* This is for the tooltip only */
+    /* --- NEW: Dedicated text color for UI elements --- */
+    --timeline-main-text-color: #e8eaed; /* Light text for dark theme */
+}
+
+.gemini-timeline-bar {
+    position: fixed;
+    top: 76px;
+    right: 15px;
+    width: 24px;
+    height: calc(100vh - 152px);
+    z-index: 9999;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    border-radius: 12px;
+    background-color: var(--timeline-bar-bg);
+    backdrop-filter: blur(5px);
+    -webkit-backdrop-filter: blur(5px);
+    transition: background-color 0.3s ease;
+    overflow: hidden;
+    contain: layout paint;
+    box-sizing: border-box;
+}
+
+.timeline-dot {
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+    width: var(--timeline-dot-size);
+    height: var(--timeline-dot-size);
+    background-color: var(--timeline-dot-color);
+    border-radius: 50%;
+    cursor: pointer;
+    transition: all 0.2s ease-out;
+    border: none;
+    padding: 0;
+    outline: none;
+    box-sizing: border-box;
+}
+
+.timeline-dot:hover {
+    transform: translateX(-50%) scale(1.5);
+}
+
+.timeline-dot.active {
+    background-color: var(--timeline-dot-active-color);
+    transform: translateX(-50%) scale(1.6);
+    box-shadow: 0 0 8px 2px var(--timeline-dot-active-color);
+}
+
+.timeline-dot.starred {
+    background-color: var(--timeline-star-color);
+}
+
+.timeline-dot.starred.active {
+    box-shadow: 0 0 8px 2px var(--timeline-star-color);
+}
+
+.timeline-dot.clustered {
+    width: var(--timeline-dot-cluster-size);
+    height: var(--timeline-dot-cluster-size);
+    background-color: transparent;
+    border: 2px solid var(--timeline-dot-color);
+}
+
+.timeline-dot.clustered:hover {
+    transform: translateX(-50%) scale(1.4);
+}
+
+.timeline-dot.clustered.active {
+    transform: translateX(-50%) scale(1.5);
+    border-color: var(--timeline-dot-active-color);
+    background-color: transparent;
+    box-shadow: none;
+}
+
+.timeline-dot.clustered.starred {
+    border-color: var(--timeline-star-color);
+    background-color: transparent;
+}
+
+.timeline-dot.clustered.starred:hover {
+    background-color: rgba(245, 158, 11, 0.2);
+}
+
+.timeline-tooltip {
+    position: fixed;
+    background-color: var(--timeline-tooltip-bg);
+    color: var(--timeline-tooltip-text);
+    padding: 6px 12px;
+    border-radius: 6px;
+    font-size: 13px;
+    line-height: 1.4;
+    z-index: 10000;
+    pointer-events: none;
+    opacity: 0;
+    transform: scale(0.9);
+    transition: opacity 0.15s ease-out, transform 0.15s ease-out;
+    max-width: 250px;
+    white-space: pre-wrap;
+    word-break: break-word;
+    box-shadow: 0 2px 10px rgba(0,0,0,0.2);
+}
+
+.cluster-menu {
+    position: fixed;
+    z-index: 10001;
+    background-color: var(--timeline-bar-bg);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    border-radius: 8px;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.25);
+    padding: 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-width: 280px;
+    border: 1px solid rgba(128, 128, 128, 0.2);
+    /* --- NEW: Limit menu height and add scrolling --- */
+    max-height: 220px; /* Max height for about 5 items */
+    overflow-y: auto; /* Show scrollbar only when needed */
+}
+
+.cluster-menu-item {
+    background-color: transparent;
+    border: none;
+    /* --- MODIFIED: Use the new dedicated text color variable --- */
+    color: var(--timeline-main-text-color);
+    padding: 8px 12px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 13px;
+    text-align: left;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    transition: background-color 0.2s ease;
+    width: 100%;
+    outline: none;
+    flex-shrink: 0; /* Prevent items from shrinking */
+}
+
+.cluster-menu-item:hover {
+    background-color: rgba(128, 128, 128, 0.15);
+}
+
+.cluster-menu-item.starred {
+    position: relative;
+    padding-left: 24px;
+}
+
+.cluster-menu-item.starred::before {
+    content: '⭐';
+    position: absolute;
+    left: 8px;
+    top: 50%;
+    transform: translateY(-50%);
+    font-size: 12px;
+}

@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "Gemini Conversation Timeline",
+  "version": "1.0.0",
+  "description": "Adds a navigation timeline to Gemini conversations for easy navigation.",
+  "content_scripts": [
+    {
+      "matches": [
+        "https://gemini.google.com/app/*"
+      ],
+      "js": ["content.js"],
+      "css": ["styles.css"]
+    }
+  ]
+}
