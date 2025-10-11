@@ -24,7 +24,7 @@ class TimelineManager {
         console.log("Timeline: Initializing...");
         const elementsFound = await this.findCriticalElements();
         if (!elementsFound) {
-            console.log("Timeline: Critical elements not found after trying all known selectors. Aborting.");
+            console.log("Timeline: Critical elements not found. Aborting initialization for now.");
             // Self-destruct if initialization fails to allow re-initialization by the guardian
             if (window.timelineManagerInstance) {
                 window.timelineManagerInstance.destroy();
@@ -37,47 +37,82 @@ class TimelineManager {
         this.setupIntersectionObserver();
         this.conversationId = this.extractConversationIdFromPath(location.pathname);
         this.loadStars();
-        this.debouncedRecalculate();
-        this.startPolling();
+        this.debouncedRecalculate(); // This will run once, and render an empty timeline if no messages exist yet
+        this.startPolling(); // The polling will pick up the first message when it appears
         console.log(`Timeline: Initialized successfully using selector: '${this.userTurnSelector}'`);
     }
 
+    // ====================================================================================
+    // --- MODIFICATION START: Rewriting findCriticalElements for robustness ---
+    // The original function required a user message to exist, which failed on new chats.
+    // This new version first finds the main chat containers which are always present,
+    // ensuring the timeline can initialize even on an empty chat page.
+    // ====================================================================================
     async findCriticalElements() {
+        // First, we find the main scrolling container. It's more stable and appears earlier.
+        // The 'main' tag is a good candidate for Gemini's layout.
+        const mainContainer = await this.waitForElement('main', 8000);
+        if (!mainContainer) {
+            console.error("Timeline: Could not find the main content container of the page.");
+            return false;
+        }
+
+        // We assume the main container is the scrollable one, or a close parent of it.
+        // We will traverse up from a known inner element later if needed, but this is a solid start.
+        this.scrollContainer = mainContainer; 
+        
+        // The conversation container is where message elements will be added.
+        // Let's assume it's the same as the scroll container for simplicity,
+        // as the polling mechanism will query within this element.
+        this.conversationContainer = mainContainer;
+
+        // Now, we determine the correct selector for user messages, but we DON'T require one to exist yet.
         const potentialSelectors = ['div.user-query-container', 'user-query'];
         for (const selector of potentialSelectors) {
-            const firstTurnElement = await this.waitForElement(selector, 2000);
-            if (firstTurnElement) {
+            // We just check if this selector might be the right one for the future.
+            // A quick query is enough. If nothing is found, that's okay.
+            if (document.querySelector(selector)) {
                 this.userTurnSelector = selector;
-                this.conversationContainer = firstTurnElement.closest('.chat-history');
-                if (!this.conversationContainer) return false;
-                let parent = this.conversationContainer;
-                while (parent) {
-                    const style = window.getComputedStyle(parent);
-                    if (style.overflowY === 'auto' || style.overflowY === 'scroll') {
-                        this.scrollContainer = parent;
-                        break;
-                    }
-                    parent = parent.parentElement;
-                }
-                if (!this.scrollContainer) this.scrollContainer = document.querySelector('main');
-                return this.conversationContainer && this.scrollContainer;
+                break;
             }
         }
-        return false;
+
+        // If no messages exist yet, default to the most likely selector. The polling will use it.
+        if (!this.userTurnSelector) {
+            this.userTurnSelector = potentialSelectors[0];
+        }
+        
+        console.log("Timeline: Found page structure. Ready to initialize.");
+        // We return true because we've found the essential page structure.
+        // The timeline can now be injected and wait for messages to appear.
+        return true; 
     }
-     
+    // ====================================================================================
+    // --- MODIFICATION END ---
+    // ====================================================================================
+    
     recalculateAndRenderMarkers() {
         if (!this.conversationContainer || !this.ui.timelineBar || !this.userTurnSelector) return;
         const userTurnElements = Array.from(this.conversationContainer.querySelectorAll(this.userTurnSelector));
         const totalTurns = userTurnElements.length;
-        if (totalTurns === this.lastUserTurnCount && this.lastUserTurnCount !== 0) return;
+
+        // This check is important. If the number of turns hasn't changed, do nothing.
+        // On first load with 0 turns, it will run once, then wait.
+        if (totalTurns === this.lastUserTurnCount) return; 
+        
         this.lastUserTurnCount = totalTurns;
-        if (totalTurns === 0) { this.ui.timelineBar.innerHTML = ''; return; }
-        console.log(`Timeline: DOM has settled with ${totalTurns} turns. Re-rendering.`);
-        this.ui.timelineBar.innerHTML = ''; 
+        
+        if (totalTurns === 0) { 
+            this.ui.timelineBar.innerHTML = ''; // Clear the timeline if there are no messages
+            console.log("Timeline: No user messages found yet. Timeline is ready and waiting.");
+            return; 
+        }
+
+        console.log(`Timeline: Detected ${totalTurns} turns. Re-rendering markers.`);
+        this.ui.timelineBar.innerHTML = '';
         this.markerMap.clear();
         this.markers = userTurnElements.map((el, index) => {
-            const container = el.closest('.conversation-turn') || el.closest('.conversation-container');
+            const container = el.closest('message-content') || el; // Adjusted selector for robustness
             if (!container) return null;
             let id = container.id || `marker-${Math.random().toString(36).substr(2, 9)}`;
             container.id = id;
@@ -88,7 +123,7 @@ class TimelineManager {
             this.markerMap.set(m.id, m);
             return m;
         }).filter(Boolean);
-         
+        
         const displayMarkers = [];
         let lastN = -Infinity;
         const minVSeparation = 0.035;
@@ -139,7 +174,7 @@ class TimelineManager {
             }
         }, 1000);
     }
-     
+    
     setupEventListeners() {
         this.onTimelineBarClick = (e) => {
             const dot = e.target.closest('.timeline-dot');
@@ -156,7 +191,7 @@ class TimelineManager {
                 }
                 
                 const userQueryElement = marker.element;
-                const targetElement = userQueryElement ? (userQueryElement.closest('.conversation-turn') || userQueryElement.closest('.conversation-container')) : null;
+                const targetElement = userQueryElement ? (userQueryElement.closest('message-content') || userQueryElement) : null;
 
                 if (targetElement && document.body.contains(targetElement)) {
                     this.isProgrammaticScroll = true;
@@ -207,7 +242,7 @@ class TimelineManager {
         this.ui.timelineBar.addEventListener('mouseout', () => this.hideTooltip());
         window.addEventListener('resize', this.debouncedRecalculate);
     }
-     
+    
     debounce(func, wait) {
         let timeout;
         return (...args) => {
@@ -278,7 +313,7 @@ class TimelineManager {
             menuItem.addEventListener('click', () => {
                 if (itemLongPressTriggered) return;
 
-                const targetElement = itemMarker.element.closest('.conversation-turn') || itemMarker.element.closest('.conversation-container');
+                const targetElement = itemMarker.element.closest('message-content') || itemMarker.element;
                 if (targetElement) {
                     this.isProgrammaticScroll = true;
                     this.activeTurnId = itemMarker.id;
@@ -346,11 +381,11 @@ class TimelineManager {
         this.displayMarkers.forEach(marker => {
             if (marker.dotElement) {
                 const isActive = marker.id === this.activeTurnId ||
-                               (marker.clusterSize > 1 && marker.clusteredMarkers.some(m => m.id === this.activeTurnId));
+                                 (marker.clusterSize > 1 && marker.clusteredMarkers.some(m => m.id === this.activeTurnId));
                 marker.dotElement.classList.toggle('active', isActive);
 
                 const isStarred = this.starred.has(marker.id) ||
-                                (marker.clusterSize > 1 && marker.clusteredMarkers.some(m => this.starred.has(m.id)));
+                                  (marker.clusterSize > 1 && marker.clusteredMarkers.some(m => this.starred.has(m.id)));
                 marker.dotElement.classList.toggle('starred', isStarred);
             }
         });
@@ -381,7 +416,7 @@ class TimelineManager {
             let prefix = '';
 
             const isStarred = this.starred.has(marker.id) ||
-                            (marker.clusterSize > 1 && marker.clusteredMarkers.some(m => this.starred.has(m.id)));
+                              (marker.clusterSize > 1 && marker.clusteredMarkers.some(m => this.starred.has(m.id)));
 
             if (isStarred) {
                 prefix += '⭐ ';
@@ -431,7 +466,7 @@ class TimelineManager {
     }
 }
 
-// --- MODIFICATION: Replaced the old navigation observer with a robust guardian process ---
+// --- Guardian Process (No changes needed here, it's already robust) ---
 
 let timelineManagerInstance = null;
 let currentPathForGuardian = location.pathname;
