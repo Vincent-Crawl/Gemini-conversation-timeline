@@ -25,6 +25,11 @@ class TimelineManager {
         const elementsFound = await this.findCriticalElements();
         if (!elementsFound) {
             console.log("Timeline: Critical elements not found after trying all known selectors. Aborting.");
+            // Self-destruct if initialization fails to allow re-initialization by the guardian
+            if (window.timelineManagerInstance) {
+                window.timelineManagerInstance.destroy();
+                window.timelineManagerInstance = null;
+            }
             return;
         }
         this.injectTimelineUI();
@@ -173,7 +178,6 @@ class TimelineManager {
         this.ui.timelineBar.addEventListener('pointerdown', (e) => {
             const dot = e.target.closest('.timeline-dot');
             if (dot) {
-                // --- BUG FIX: Reset the long-press flag at the beginning of every press ---
                 this.longPressTriggered = false;
 
                 const targetId = dot.dataset.targetTurnId;
@@ -427,10 +431,14 @@ class TimelineManager {
     }
 }
 
-let timelineManagerInstance = null;
-let currentPath = location.pathname;
+// --- MODIFICATION: Replaced the old navigation observer with a robust guardian process ---
 
-function isChatRoute(pathname = location.pathname) { return pathname.startsWith('/app'); }
+let timelineManagerInstance = null;
+let currentPathForGuardian = location.pathname;
+
+function isChatRoute(pathname = location.pathname) { 
+    return pathname.startsWith('/app');
+}
 
 function initializeTimeline() {
     if (timelineManagerInstance) {
@@ -439,31 +447,37 @@ function initializeTimeline() {
     }
     document.querySelector('.gemini-timeline-bar')?.remove();
     document.querySelector('.timeline-tooltip')?.remove();
-    timelineManagerInstance = new TimelineManager();
-    timelineManagerInstance.init().catch(err => console.error("Timeline initialization failed:", err));
+    
+    // Use a global instance to prevent multiple initializations
+    window.timelineManagerInstance = new TimelineManager();
+    window.timelineManagerInstance.init().catch(err => console.error("Timeline initialization failed:", err));
 }
 
-function handleNavigation() {
-    if (location.pathname === currentPath) return;
-    currentPath = location.pathname;
-    setTimeout(() => {
-        if (isChatRoute()) {
-            console.log("Timeline: Navigated to a chat route. Re-initializing timeline.");
+// The Guardian Process: Ensures the timeline's state is always correct.
+function guardianProcess() {
+    const onChatPage = isChatRoute(location.pathname);
+    const instanceExists = window.timelineManagerInstance != null;
+    const pathChanged = location.pathname !== currentPathForGuardian;
+
+    if (onChatPage) {
+        // If we are on a chat page but the instance doesn't exist, OR
+        // if the path has changed (e.g., switched to a different chat), we initialize.
+        if (!instanceExists || pathChanged) {
+            console.log("Guardian: Detected a new or missing chat context. Initializing timeline.");
             initializeTimeline();
-        } else {
-            console.log("Timeline: Navigated away from chat routes. Destroying timeline.");
-            if (timelineManagerInstance) {
-                timelineManagerInstance.destroy();
-                timelineManagerInstance = null;
-            }
         }
-    }, 500);
+    } else {
+        // If we are NOT on a chat page but an instance still exists, destroy it.
+        if (instanceExists) {
+            console.log("Guardian: Navigated away from chat routes. Destroying timeline.");
+            window.timelineManagerInstance.destroy();
+            window.timelineManagerInstance = null;
+        }
+    }
+    
+    // Always update the path for the next check.
+    currentPathForGuardian = location.pathname;
 }
 
-console.log("Timeline: Setting up navigation observer on document title.");
-const navigationObserver = new MutationObserver(handleNavigation);
-navigationObserver.observe(document.querySelector('title'), { childList: true });
-
-if (isChatRoute()) {
-    setTimeout(initializeTimeline, 1500);
-}
+console.log("Timeline Guardian: Starting state synchronization loop.");
+setInterval(guardianProcess, 1500);
