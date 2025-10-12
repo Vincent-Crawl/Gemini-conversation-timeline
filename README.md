@@ -1,42 +1,52 @@
-# Gemini Conversation Timeline
+# Gemini 对话时间轴
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+![License](https://img.shields.io/badge/license-MIT-blue.svg)
 
-An unofficial browser extension that adds an interactive timeline to your Google Gemini conversations, enabling effortless navigation and review of long dialogues.
+一个非官方的浏览器扩展程序，它会在 Google Gemini 对话页面的右侧添加一个可交互的时间轴，让您能高效地管理和回顾长对话。
 
-![Gemini Timeline Extension in action, showing the interactive sub-menu for a starred cluster.](https://github.com/user-attachments/assets/ccbd7400-9e19-4f4b-963d-23380ead08aa)
+## ✨ 功能特色
+
+- **快速跳转**：时间轴上的每个标记都对应一条用户消息，点击标记就可以立刻跳转到对话的相应位置。
+- **收藏消息**： 你可以长按某条消息来“收藏”它，被收藏的消息会在时间轴上高亮显示。这个收藏记录会保存在你的浏览器本地，即使刷新页面也不会丢失。
+- **主题自适应**： 扩展程序的界面会自动适应 Gemini 的浅色或深色主题。
+
+## 🔧 安装与使用 (适用于 Chrome/Edge)
+
+1. 下载本仓库的源代码（点击页面右上角的 `Code` -> `Download ZIP`）。
+2. 解压下载的文件。
+3. 打开你的浏览器，访问 `chrome://extensions/` (Chrome) 或 `edge://extensions/` (Edge)。
+4. 在页面右上角，开启“开发者模式”。
+5. 点击“加载已解压的扩展程序”。
+6. 选择刚才解压出来的文件夹中的 **`extension`** 文件夹。
+7. 完成！现在打开任意一个 Gemini 对话，时间轴就会出现在右侧。
+
+## 🙏 致谢
+
+本项目的灵感来源于优秀的开源项目 [chatgpt-conversation-timeline](https://github.com/Reborn14/chatgpt-conversation-timeline)，并在此基础上针对 Google Gemini 的界面进行了重构和功能增强。
+
+## 📄 开源协议
+
+本项目采用 [MIT License](LICENSE) 协议。
 
 ---
 
-### Why?
+## ☕️ 请我喝杯咖啡 (Buy Me a Coffee)
 
-As conversations with Gemini become longer and more detailed, scrolling back to find a specific piece of information can be tedious and disrupt your flow. This tool solves that problem by providing a persistent, bird's-eye view of the entire conversation structure, allowing you to jump to any of your prompts instantly.
+如果这个项目对你有帮助，欢迎请我喝杯咖啡来鼓励我，非常感谢！
 
-### ✨ Features
+If you find this project helpful, consider buying me a coffee to show your support. Thank you!
 
--   **Interactive Timeline**: A sleek timeline is added to the right side of the Gemini interface, with a dot marking each of your prompts.
--   **Instant Jumping**: Simply click any dot on the timeline to immediately jump to that point in the conversation.
--   **Smart Clustering**: To keep the UI clean in dense conversations, nearby dots automatically group into a single, hollow "cluster dot".
-    ![Clustering feature showing a tooltip with a message count.](https://github.com/user-attachments/assets/324d66f2-0f72-42d5-8821-bab15b7a3084)
--   **Cluster Sub-Menus**: Click a cluster dot to open a sub-menu, allowing for precise navigation to any message within that group.
--   **Star Important Messages**: Long-press any dot (or any item in a sub-menu) to "star" it. Starred items and their clusters are highlighted in gold on the timeline for easy access.
--   **Adaptive Theme**: The extension's UI automatically adapts to both Gemini's light and dark themes for a seamless experience.
-    ![The extension running in Gemini's light theme.](https://github.com/user-attachments/assets/ed8b1cee-2e24-46f9-9e91-9db97a53cd3f)
-
-### 🚀 Installation (for Chrome/Edge)
-
-1.  Download this repository by clicking `Code` -> `Download ZIP`.
-2.  Unzip the downloaded file.
-3.  Open your browser and navigate to `chrome://extensions/`.
-4.  Enable "Developer mode" using the toggle in the top-right corner.
-5.  Click the "Load unpacked" button.
-6.  Select the **`extension`** folder from the unzipped directory.
-7.  Done! Open any Gemini conversation, and the timeline will appear on the right.
-
-### 🙏 Acknowledgements
-
-This project is inspired by the excellent open-source project [chatgpt-conversation-timeline](https://github.com/Reborn14/chatgpt-conversation-timeline) and has been re-engineered and enhanced for the Google Gemini interface.
-
-### 📄 License
-
-This project is licensed under the [MIT License](LICENSE).
+<div align="center">
+  <table style="width: 60%; border: none;">
+    <tr style="border: none;">
+      <td style="text-align: center; border: none; padding: 10px;">
+        <img src="./assets/wechat_pay.jpg" alt="微信支付" width="200">
+        <p><b>微信支付 (WeChat Pay)</b></p>
+      </td>
+      <td style="text-align: center; border: none; padding: 10px;">
+        <img src="./assets/alipay.jpg" alt="支付宝" width="200">
+        <p><b>支付宝 (AliPay)</b></p>
+      </td>
+    </tr>
+  </table>
+</div>
