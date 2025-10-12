@@ -28,6 +28,7 @@ An unofficial browser extension that adds an interactive timeline to the Google 
 
 ## ✅ Changelog
 
+- **v1.0.3** (Oct 12, 2025): Fixed a compatibility issue where the timeline would not load on special paths (e.g., /gem/).
 - **v1.0.2** (Oct 12, 2025): Fixed a bug where the timeline failed to load on Google's multi-account URLs (e.g., `/u/1/app`).
 - **v1.0.1** (Oct 11, 2025): Widened the URL matching pattern to fix an activation issue on certain pages (like new chat sessions).
 

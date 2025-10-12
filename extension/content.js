@@ -30,7 +30,6 @@ class TimelineManager {
         const elementsFound = await this.findCriticalElements();
         if (!elementsFound) {
             console.log("⚠️ Timeline: Critical elements not found. Aborting initialization for now.");
-            // Self-destruct if initialization fails to allow re-initialization by the guardian
             if (window.timelineManagerInstance) {
                 window.timelineManagerInstance.destroy();
                 window.timelineManagerInstance = null;
@@ -42,16 +41,14 @@ class TimelineManager {
         this.setupIntersectionObserver();
         this.conversationId = this.extractConversationIdFromPath(location.pathname);
         this.loadStars();
-        this.debouncedRecalculate(); // This will run once, and render an empty timeline if no messages exist yet
-        this.startPolling(); // The polling will pick up the first message when it appears
+        this.debouncedRecalculate();
+        this.startPolling();
         console.log(`✅ Timeline: Initialized successfully using selector: '${this.userTurnSelector}'`);
     }
 
     async findCriticalElements() {
         console.log("🔍 Timeline: Searching for critical elements...");
         
-        // First, we find the main scrolling container. It's more stable and appears earlier.
-        // The 'main' tag is a good candidate for Gemini's layout.
         const mainContainer = await this.waitForElement('main', 8000);
         if (!mainContainer) {
             console.error("❌ Timeline: Could not find the main content container of the page.");
@@ -60,16 +57,11 @@ class TimelineManager {
 
         console.log("✓ Timeline: Found main container");
 
-        // We assume the main container is the scrollable one, or a close parent of it.
         this.scrollContainer = mainContainer; 
-        
-        // The conversation container is where message elements will be added.
         this.conversationContainer = mainContainer;
 
-        // Now, we determine the correct selector for user messages, but we DON'T require one to exist yet.
         const potentialSelectors = ['div.user-query-container', 'user-query'];
         for (const selector of potentialSelectors) {
-            // We just check if this selector might be the right one for the future.
             if (document.querySelector(selector)) {
                 this.userTurnSelector = selector;
                 console.log(`✓ Timeline: Found user message selector: '${selector}'`);
@@ -77,7 +69,6 @@ class TimelineManager {
             }
         }
 
-        // If no messages exist yet, default to the most likely selector. The polling will use it.
         if (!this.userTurnSelector) {
             this.userTurnSelector = potentialSelectors[0];
             console.log(`ℹ️ Timeline: No messages yet, defaulting to selector: '${this.userTurnSelector}'`);
@@ -92,14 +83,12 @@ class TimelineManager {
         const userTurnElements = Array.from(this.conversationContainer.querySelectorAll(this.userTurnSelector));
         const totalTurns = userTurnElements.length;
 
-        // This check is important. If the number of turns hasn't changed, do nothing.
-        // On first load with 0 turns, it will run once, then wait.
         if (totalTurns === this.lastUserTurnCount) return; 
         
         this.lastUserTurnCount = totalTurns;
         
         if (totalTurns === 0) { 
-            this.ui.timelineBar.innerHTML = ''; // Clear the timeline if there are no messages
+            this.ui.timelineBar.innerHTML = '';
             console.log("📭 Timeline: No user messages found yet. Timeline is ready and waiting.");
             return; 
         }
@@ -403,7 +392,22 @@ class TimelineManager {
 
     normalizeText(text) { return text.replace(/\s+/g, ' ').trim(); }
     
-    extractConversationIdFromPath(pathname) { return (pathname.match(/\/app\/c\/([^/]+)/) || [])[1] || 'new-chat'; }
+    // ====================================================================================
+    // --- MODIFICATION START: 增强 extractConversationIdFromPath 以适应多种 URL 格式 ---
+    // ====================================================================================
+    extractConversationIdFromPath(pathname) {
+        // 这个正则表达式现在可以匹配:
+        // 1. /app/c/some-id
+        // 2. /u/0/app/c/some-id
+        // 3. /gem/some-name/some-id (新增)
+        // 4. /u/0/gem/some-name/some-id (新增)
+        // 它会捕获最后一部分作为 ID
+        const match = pathname.match(/(?:\/app|\/gem\/[^/]+)\/([^/?]+)/);
+        return match ? match[1] : 'new-chat';
+    }
+    // ====================================================================================
+    // --- MODIFICATION END ---
+    // ====================================================================================
     
     showTooltipForDot(dot) {
         const id = dot.dataset.targetTurnId;
@@ -468,10 +472,20 @@ class TimelineManager {
 let timelineManagerInstance = null;
 let currentPathForGuardian = location.pathname;
 
+// ====================================================================================
+// --- MODIFICATION START: 增强 isChatRoute 以适应多种 URL 格式 ---
+// ====================================================================================
 function isChatRoute(pathname = location.pathname) { 
-    // 支持标准路径和多账户路径
-    return pathname.startsWith('/app') || pathname.match(/^\/u\/\d+\/app/);
+    // 这个正则表达式现在可以匹配:
+    // 1. /app/...
+    // 2. /u/0/app/...
+    // 3. /gem/... (新增)
+    // 4. /u/0/gem/... (新增)
+    return pathname.match(/^\/u\/\d+\/(app|gem)/) || pathname.startsWith('/app') || pathname.startsWith('/gem');
 }
+// ====================================================================================
+// --- MODIFICATION END ---
+// ====================================================================================
 
 function initializeTimeline() {
     if (timelineManagerInstance) {
@@ -481,26 +495,21 @@ function initializeTimeline() {
     document.querySelector('.gemini-timeline-bar')?.remove();
     document.querySelector('.timeline-tooltip')?.remove();
     
-    // Use a global instance to prevent multiple initializations
     window.timelineManagerInstance = new TimelineManager();
     window.timelineManagerInstance.init().catch(err => console.error("❌ Timeline initialization failed:", err));
 }
 
-// The Guardian Process: Ensures the timeline's state is always correct.
 function guardianProcess() {
     const onChatPage = isChatRoute(location.pathname);
     const instanceExists = window.timelineManagerInstance != null;
     const pathChanged = location.pathname !== currentPathForGuardian;
 
     if (onChatPage) {
-        // If we are on a chat page but the instance doesn't exist, OR
-        // if the path has changed (e.g., switched to a different chat), we initialize.
         if (!instanceExists || pathChanged) {
             console.log("🔄 Guardian: Detected a new or missing chat context. Initializing timeline.");
             initializeTimeline();
         }
     } else {
-        // If we are NOT on a chat page but an instance still exists, destroy it.
         if (instanceExists) {
             console.log("👋 Guardian: Navigated away from chat routes. Destroying timeline.");
             window.timelineManagerInstance.destroy();
@@ -508,7 +517,6 @@ function guardianProcess() {
         }
     }
     
-    // Always update the path for the next check.
     currentPathForGuardian = location.pathname;
 }
 
