@@ -1,3 +1,8 @@
+// === 扩展加载确认日志 ===
+console.log("🚀 Gemini Timeline Extension Loaded");
+console.log("📍 Current URL:", location.href);
+console.log("📂 Pathname:", location.pathname);
+
 class TimelineManager {
     constructor() {
         this.scrollContainer = null;
@@ -21,10 +26,10 @@ class TimelineManager {
     }
 
     async init() {
-        console.log("Timeline: Initializing...");
+        console.log("✨ Timeline: Initializing...");
         const elementsFound = await this.findCriticalElements();
         if (!elementsFound) {
-            console.log("Timeline: Critical elements not found. Aborting initialization for now.");
+            console.log("⚠️ Timeline: Critical elements not found. Aborting initialization for now.");
             // Self-destruct if initialization fails to allow re-initialization by the guardian
             if (window.timelineManagerInstance) {
                 window.timelineManagerInstance.destroy();
@@ -39,40 +44,35 @@ class TimelineManager {
         this.loadStars();
         this.debouncedRecalculate(); // This will run once, and render an empty timeline if no messages exist yet
         this.startPolling(); // The polling will pick up the first message when it appears
-        console.log(`Timeline: Initialized successfully using selector: '${this.userTurnSelector}'`);
+        console.log(`✅ Timeline: Initialized successfully using selector: '${this.userTurnSelector}'`);
     }
 
-    // ====================================================================================
-    // --- MODIFICATION START: Rewriting findCriticalElements for robustness ---
-    // The original function required a user message to exist, which failed on new chats.
-    // This new version first finds the main chat containers which are always present,
-    // ensuring the timeline can initialize even on an empty chat page.
-    // ====================================================================================
     async findCriticalElements() {
+        console.log("🔍 Timeline: Searching for critical elements...");
+        
         // First, we find the main scrolling container. It's more stable and appears earlier.
         // The 'main' tag is a good candidate for Gemini's layout.
         const mainContainer = await this.waitForElement('main', 8000);
         if (!mainContainer) {
-            console.error("Timeline: Could not find the main content container of the page.");
+            console.error("❌ Timeline: Could not find the main content container of the page.");
             return false;
         }
 
+        console.log("✓ Timeline: Found main container");
+
         // We assume the main container is the scrollable one, or a close parent of it.
-        // We will traverse up from a known inner element later if needed, but this is a solid start.
         this.scrollContainer = mainContainer; 
         
         // The conversation container is where message elements will be added.
-        // Let's assume it's the same as the scroll container for simplicity,
-        // as the polling mechanism will query within this element.
         this.conversationContainer = mainContainer;
 
         // Now, we determine the correct selector for user messages, but we DON'T require one to exist yet.
         const potentialSelectors = ['div.user-query-container', 'user-query'];
         for (const selector of potentialSelectors) {
             // We just check if this selector might be the right one for the future.
-            // A quick query is enough. If nothing is found, that's okay.
             if (document.querySelector(selector)) {
                 this.userTurnSelector = selector;
+                console.log(`✓ Timeline: Found user message selector: '${selector}'`);
                 break;
             }
         }
@@ -80,16 +80,12 @@ class TimelineManager {
         // If no messages exist yet, default to the most likely selector. The polling will use it.
         if (!this.userTurnSelector) {
             this.userTurnSelector = potentialSelectors[0];
+            console.log(`ℹ️ Timeline: No messages yet, defaulting to selector: '${this.userTurnSelector}'`);
         }
         
-        console.log("Timeline: Found page structure. Ready to initialize.");
-        // We return true because we've found the essential page structure.
-        // The timeline can now be injected and wait for messages to appear.
+        console.log("✓ Timeline: Found page structure. Ready to initialize.");
         return true; 
     }
-    // ====================================================================================
-    // --- MODIFICATION END ---
-    // ====================================================================================
     
     recalculateAndRenderMarkers() {
         if (!this.conversationContainer || !this.ui.timelineBar || !this.userTurnSelector) return;
@@ -104,15 +100,15 @@ class TimelineManager {
         
         if (totalTurns === 0) { 
             this.ui.timelineBar.innerHTML = ''; // Clear the timeline if there are no messages
-            console.log("Timeline: No user messages found yet. Timeline is ready and waiting.");
+            console.log("📭 Timeline: No user messages found yet. Timeline is ready and waiting.");
             return; 
         }
 
-        console.log(`Timeline: Detected ${totalTurns} turns. Re-rendering markers.`);
+        console.log(`📊 Timeline: Detected ${totalTurns} turns. Re-rendering markers.`);
         this.ui.timelineBar.innerHTML = '';
         this.markerMap.clear();
         this.markers = userTurnElements.map((el, index) => {
-            const container = el.closest('message-content') || el; // Adjusted selector for robustness
+            const container = el.closest('message-content') || el;
             if (!container) return null;
             let id = container.id || `marker-${Math.random().toString(36).substr(2, 9)}`;
             container.id = id;
@@ -203,7 +199,7 @@ class TimelineManager {
                     }
                     setTimeout(() => { this.isProgrammaticScroll = false; }, 100);
                 } else {
-                   console.warn(`Timeline: Could not find target element for ID ${targetId}. Forcing a recalculation.`);
+                   console.warn(`⚠️ Timeline: Could not find target element for ID ${targetId}. Forcing a recalculation.`);
                    this.lastUserTurnCount = -1;
                    this.recalculateAndRenderMarkers();
                 }
@@ -252,7 +248,7 @@ class TimelineManager {
     }
 
     setupIntersectionObserver() {
-        if (!this.scrollContainer) { console.error("Timeline: Cannot setup IntersectionObserver, scroll container not found."); return; }
+        if (!this.scrollContainer) { console.error("❌ Timeline: Cannot setup IntersectionObserver, scroll container not found."); return; }
         this.intersectionObserver = new IntersectionObserver(entries => {
             if (this.isProgrammaticScroll) return;
             let topMostVisibleEntry = null;
@@ -373,6 +369,7 @@ class TimelineManager {
         tooltip.className = 'timeline-tooltip';
         document.body.appendChild(tooltip);
         this.ui.tooltip = tooltip;
+        console.log("✓ Timeline: UI injected successfully");
     }
     
     updateAllMarkersUI() {
@@ -453,10 +450,10 @@ class TimelineManager {
 
     loadStars() { try { const saved = localStorage.getItem(`geminiTimelineStars:${this.conversationId}`); if (saved) { this.starred = new Set(JSON.parse(saved)); } } catch (e) { this.starred = new Set(); } }
     
-    saveStars() { try { localStorage.setItem(`geminiTimelineStars:${this.conversationId}`, JSON.stringify(Array.from(this.starred))); } catch (e) { console.error("Failed to save stars:", e); } }
+    saveStars() { try { localStorage.setItem(`geminiTimelineStars:${this.conversationId}`, JSON.stringify(Array.from(this.starred))); } catch (e) { console.error("❌ Failed to save stars:", e); } }
     
     destroy() {
-        console.log("Timeline: Destroying instance.");
+        console.log("🔥 Timeline: Destroying instance.");
         this.stopPolling();
         this.intersectionObserver?.disconnect();
         this.ui.timelineBar?.remove();
@@ -466,13 +463,14 @@ class TimelineManager {
     }
 }
 
-// --- Guardian Process (No changes needed here, it's already robust) ---
+// --- Guardian Process ---
 
 let timelineManagerInstance = null;
 let currentPathForGuardian = location.pathname;
 
 function isChatRoute(pathname = location.pathname) { 
-    return pathname.startsWith('/app');
+    // 支持标准路径和多账户路径
+    return pathname.startsWith('/app') || pathname.match(/^\/u\/\d+\/app/);
 }
 
 function initializeTimeline() {
@@ -485,7 +483,7 @@ function initializeTimeline() {
     
     // Use a global instance to prevent multiple initializations
     window.timelineManagerInstance = new TimelineManager();
-    window.timelineManagerInstance.init().catch(err => console.error("Timeline initialization failed:", err));
+    window.timelineManagerInstance.init().catch(err => console.error("❌ Timeline initialization failed:", err));
 }
 
 // The Guardian Process: Ensures the timeline's state is always correct.
@@ -498,13 +496,13 @@ function guardianProcess() {
         // If we are on a chat page but the instance doesn't exist, OR
         // if the path has changed (e.g., switched to a different chat), we initialize.
         if (!instanceExists || pathChanged) {
-            console.log("Guardian: Detected a new or missing chat context. Initializing timeline.");
+            console.log("🔄 Guardian: Detected a new or missing chat context. Initializing timeline.");
             initializeTimeline();
         }
     } else {
         // If we are NOT on a chat page but an instance still exists, destroy it.
         if (instanceExists) {
-            console.log("Guardian: Navigated away from chat routes. Destroying timeline.");
+            console.log("👋 Guardian: Navigated away from chat routes. Destroying timeline.");
             window.timelineManagerInstance.destroy();
             window.timelineManagerInstance = null;
         }
@@ -514,5 +512,5 @@ function guardianProcess() {
     currentPathForGuardian = location.pathname;
 }
 
-console.log("Timeline Guardian: Starting state synchronization loop.");
+console.log("🛡️ Timeline Guardian: Starting state synchronization loop.");
 setInterval(guardianProcess, 1500);
