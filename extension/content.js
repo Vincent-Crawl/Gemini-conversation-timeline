@@ -3,28 +3,60 @@ console.log("🚀 Gemini Timeline Extension Loaded");
 console.log("📍 Current URL:", location.href);
 console.log("📂 Pathname:", location.pathname);
 
+/**
+ * Manages the entire lifecycle of the timeline feature.
+ * This includes creating the UI, tracking conversation turns,
+ * handling user interactions, and cleaning up when done.
+ */
 class TimelineManager {
+    /**
+     * Initializes the state of the TimelineManager.
+     */
     constructor() {
+        /** @type {HTMLElement|null} The element that scrolls the conversation. */
         this.scrollContainer = null;
+        /** @type {HTMLElement|null} The element containing the conversation messages. */
         this.conversationContainer = null;
+        /** @type {Array<Object>} An array of all markers, including clustered ones. */
         this.markers = [];
+        /** @type {Array<Object>} An array of markers to be displayed on the timeline (after clustering). */
         this.displayMarkers = [];
+        /** @type {string|null} The ID of the currently active (visible) conversation turn. */
         this.activeTurnId = null;
+        /** @type {{timelineBar: HTMLElement|null, tooltip: HTMLElement|null}} UI elements. */
         this.ui = { timelineBar: null, tooltip: null };
+        /** @type {IntersectionObserver|null} Observer to detect which turn is visible. */
         this.intersectionObserver = null;
+        /** @type {string|null} The ID of the current conversation. */
         this.conversationId = null;
+        /** @type {Set<string>} A set of IDs for starred turns. */
         this.starred = new Set();
+        /** @type {Map<string, Object>} A map from turn ID to marker object for quick lookups. */
         this.markerMap = new Map();
+        /** @type {number|null} Timer for long-press actions. */
         this.longPressTimer = null;
+        /** @type {boolean} Flag to indicate if a long-press was triggered. */
         this.longPressTriggered = false;
+        /** @type {number} The last known count of user turns to detect changes. */
         this.lastUserTurnCount = -1;
+        /** @type {number|null} Interval ID for polling for new messages. */
         this.pollingInterval = null;
+        /** @type {string|null} The CSS selector for user turn elements. */
         this.userTurnSelector = null;
+        /** @type {boolean} Flag to prevent the intersection observer from firing during programmatic scrolling. */
         this.isProgrammaticScroll = false;
+        /** @type {Function} A debounced version of the recalculateAndRenderMarkers method. */
         this.debouncedRecalculate = this.debounce(this.recalculateAndRenderMarkers, 750);
+        /** @type {Function|null} A bound event listener for closing the cluster menu. */
         this.boundCloseMenuOnClickOutside = null;
     }
 
+    /**
+     * The main entry point to start the timeline feature.
+     * It finds critical elements, injects UI, sets up listeners,
+     * and starts the process of rendering markers.
+     * @returns {Promise<void>}
+     */
     async init() {
         console.log("✨ Timeline: Initializing...");
         const elementsFound = await this.findCriticalElements();
@@ -46,6 +78,10 @@ class TimelineManager {
         console.log(`✅ Timeline: Initialized successfully using selector: '${this.userTurnSelector}'`);
     }
 
+    /**
+     * Finds and sets the critical DOM elements required for the timeline to function.
+     * @returns {Promise<boolean>} A promise that resolves to true if all elements are found, false otherwise.
+     */
     async findCriticalElements() {
         console.log("🔍 Timeline: Searching for critical elements...");
         
@@ -78,6 +114,10 @@ class TimelineManager {
         return true; 
     }
     
+    /**
+     * Scans the DOM for user messages, calculates their positions,
+     * clusters them if necessary, and renders the timeline markers.
+     */
     recalculateAndRenderMarkers() {
         if (!this.conversationContainer || !this.ui.timelineBar || !this.userTurnSelector) return;
         const userTurnElements = Array.from(this.conversationContainer.querySelectorAll(this.userTurnSelector));
@@ -149,6 +189,9 @@ class TimelineManager {
         this.updateAllMarkersUI();
     }
 
+    /**
+     * Starts a polling mechanism to periodically check for new messages in the conversation.
+     */
     startPolling() {
         this.stopPolling();
         this.pollingInterval = setInterval(() => {
@@ -160,6 +203,10 @@ class TimelineManager {
         }, 1000);
     }
     
+    /**
+     * Sets up all necessary event listeners for the timeline UI.
+     * This includes clicks, hover, and long-press actions on the timeline dots.
+     */
     setupEventListeners() {
         this.onTimelineBarClick = (e) => {
             const dot = e.target.closest('.timeline-dot');
@@ -228,6 +275,13 @@ class TimelineManager {
         window.addEventListener('resize', this.debouncedRecalculate);
     }
     
+    /**
+     * Creates a debounced function that delays invoking `func` until after `wait` milliseconds
+     * have elapsed since the last time the debounced function was invoked.
+     * @param {Function} func The function to debounce.
+     * @param {number} wait The number of milliseconds to delay.
+     * @returns {Function} Returns the new debounced function.
+     */
     debounce(func, wait) {
         let timeout;
         return (...args) => {
@@ -236,6 +290,9 @@ class TimelineManager {
         };
     }
 
+    /**
+     * Sets up the IntersectionObserver to track which conversation turn is currently visible on the screen.
+     */
     setupIntersectionObserver() {
         if (!this.scrollContainer) { console.error("❌ Timeline: Cannot setup IntersectionObserver, scroll container not found."); return; }
         this.intersectionObserver = new IntersectionObserver(entries => {
@@ -263,6 +320,11 @@ class TimelineManager {
         this.updateIntersectionObserverTargets();
     }
     
+    /**
+     * Displays a context menu for a clustered marker, allowing the user to select an individual message.
+     * @param {Object} marker The clustered marker object.
+     * @param {HTMLElement} dotElement The DOM element of the marker dot.
+     */
     showClusterMenu(marker, dotElement) {
         this.closeClusterMenu();
 
@@ -329,6 +391,9 @@ class TimelineManager {
         setTimeout(() => window.addEventListener('click', this.boundCloseMenuOnClickOutside), 0);
     }
     
+    /**
+     * Closes the cluster menu if it's open and removes its event listeners.
+     */
     closeClusterMenu() {
         const existingMenu = document.querySelector('.cluster-menu');
         if (existingMenu) {
@@ -340,14 +405,23 @@ class TimelineManager {
         }
     }
 
+    /**
+     * Updates the IntersectionObserver to observe the current set of user message elements.
+     */
     updateIntersectionObserverTargets() {
         if (!this.intersectionObserver || !this.conversationContainer || !this.userTurnSelector) return;
         this.intersectionObserver.disconnect();
         this.conversationContainer.querySelectorAll(this.userTurnSelector).forEach(el => this.intersectionObserver.observe(el));
     }
 
+    /**
+     * Stops the polling mechanism.
+     */
     stopPolling() { if (this.pollingInterval) clearInterval(this.pollingInterval); this.pollingInterval = null; }
 
+    /**
+     * Injects the timeline bar and tooltip elements into the page's DOM.
+     */
     injectTimelineUI() {
         if (document.querySelector('.gemini-timeline-bar')) return;
         let timelineBar = document.createElement('div');
@@ -361,6 +435,9 @@ class TimelineManager {
         console.log("✓ Timeline: UI injected successfully");
     }
     
+    /**
+     * Updates the visual state of all markers (e.g., active, starred) based on the current state.
+     */
     updateAllMarkersUI() {
         if (!this.ui.timelineBar || !this.displayMarkers) return;
 
@@ -377,6 +454,12 @@ class TimelineManager {
         });
     }
 
+    /**
+     * Waits for a specific element to appear in the DOM.
+     * @param {string} selector The CSS selector of the element to wait for.
+     * @param {number} [timeout=15000] The maximum time to wait in milliseconds.
+     * @returns {Promise<Element|null>} A promise that resolves with the element or null if it times out.
+     */
     waitForElement(selector, timeout = 15000) {
         return new Promise((resolve) => {
             let el = document.querySelector(selector);
@@ -390,11 +473,22 @@ class TimelineManager {
         });
     }
 
+    /**
+     * Normalizes a string by replacing multiple whitespace characters with a single space and trimming.
+     * @param {string} text The text to normalize.
+     * @returns {string} The normalized text.
+     */
     normalizeText(text) { return text.replace(/\s+/g, ' ').trim(); }
     
     // ====================================================================================
     // --- MODIFICATION START: 增强 extractConversationIdFromPath 以适应多种 URL 格式 ---
     // ====================================================================================
+    /**
+     * Extracts the conversation ID from the window's pathname.
+     * Handles various URL structures used by Gemini.
+     * @param {string} pathname The URL pathname to parse.
+     * @returns {string} The extracted conversation ID or 'new-chat' if not found.
+     */
     extractConversationIdFromPath(pathname) {
         // 这个正则表达式现在可以匹配:
         // 1. /app/c/some-id
@@ -409,6 +503,10 @@ class TimelineManager {
     // --- MODIFICATION END ---
     // ====================================================================================
     
+    /**
+     * Shows a tooltip with a summary for a given timeline dot.
+     * @param {HTMLElement} dot The timeline dot element being hovered over.
+     */
     showTooltipForDot(dot) {
         const id = dot.dataset.targetTurnId;
         const marker = this.displayMarkers.find(m => m.id === id);
@@ -435,8 +533,15 @@ class TimelineManager {
         }
     }
 
+    /**
+     * Hides the tooltip.
+     */
     hideTooltip() { this.ui.tooltip.style.opacity = '0'; }
     
+    /**
+     * Toggles the "starred" state for a given message ID.
+     * @param {string} id The ID of the message to star or unstar.
+     */
     toggleStar(id) {
         const markerToStar = this.markerMap.get(id);
         if (!markerToStar) return;
@@ -452,10 +557,19 @@ class TimelineManager {
         this.updateAllMarkersUI();
     }
 
+    /**
+     * Loads starred message IDs from localStorage for the current conversation.
+     */
     loadStars() { try { const saved = localStorage.getItem(`geminiTimelineStars:${this.conversationId}`); if (saved) { this.starred = new Set(JSON.parse(saved)); } } catch (e) { this.starred = new Set(); } }
     
+    /**
+     * Saves the current set of starred message IDs to localStorage.
+     */
     saveStars() { try { localStorage.setItem(`geminiTimelineStars:${this.conversationId}`, JSON.stringify(Array.from(this.starred))); } catch (e) { console.error("❌ Failed to save stars:", e); } }
     
+    /**
+     * Cleans up all UI elements, event listeners, and observers created by this instance.
+     */
     destroy() {
         console.log("🔥 Timeline: Destroying instance.");
         this.stopPolling();
@@ -469,12 +583,19 @@ class TimelineManager {
 
 // --- Guardian Process ---
 
+/** @type {TimelineManager|null} The global instance of the timeline manager. */
 let timelineManagerInstance = null;
+/** @type {string} The last known URL path to detect navigation changes. */
 let currentPathForGuardian = location.pathname;
 
 // ====================================================================================
 // --- MODIFICATION START: 增强 isChatRoute 以适应多种 URL 格式 ---
 // ====================================================================================
+/**
+ * Checks if the current URL path is a Gemini chat page.
+ * @param {string} [pathname=location.pathname] The pathname to check.
+ * @returns {boolean} True if the path is a chat route, false otherwise.
+ */
 function isChatRoute(pathname = location.pathname) { 
     // 这个正则表达式现在可以匹配:
     // 1. /app/...
@@ -487,6 +608,10 @@ function isChatRoute(pathname = location.pathname) {
 // --- MODIFICATION END ---
 // ====================================================================================
 
+/**
+ * Initializes a new timeline instance. If one already exists, it's destroyed first.
+ * This ensures a clean state on re-initialization.
+ */
 function initializeTimeline() {
     if (timelineManagerInstance) {
         timelineManagerInstance.destroy();
@@ -499,6 +624,11 @@ function initializeTimeline() {
     window.timelineManagerInstance.init().catch(err => console.error("❌ Timeline initialization failed:", err));
 }
 
+/**
+ * The main "guardian" process that runs periodically.
+ * It checks if the user is on a chat page and manages the lifecycle of the
+ * timeline manager instance, creating or destroying it as needed based on the URL.
+ */
 function guardianProcess() {
     const onChatPage = isChatRoute(location.pathname);
     const instanceExists = window.timelineManagerInstance != null;
