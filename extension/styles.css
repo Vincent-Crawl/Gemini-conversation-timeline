@@ -1,46 +1,64 @@
+/*
+ * ==================================
+ * CSS Variables for Theming
+ * ==================================
+ * Defines colors and sizes for both light and dark themes.
+ */
 :root {
-    --timeline-dot-color: #D1D5DB;
-    --timeline-dot-active-color: #1a73e8;
-    --timeline-star-color: #F59E0B;
-    --timeline-bar-bg: rgba(240, 240, 240, 0.85);
-    --timeline-dot-size: 10px;
-    --timeline-tooltip-bg: #333;
-    --timeline-tooltip-text: #fff; /* This is for the tooltip only */
-    --timeline-dot-cluster-size: 12px;
-    /* --- NEW: Dedicated text color for UI elements --- */
-    --timeline-main-text-color: #202124; /* Dark text for light theme */
+    /* -- Light Theme Variables -- */
+    --timeline-dot-color: #D1D5DB; /* Default color for timeline dots */
+    --timeline-dot-active-color: #1a73e8; /* Color for the active dot */
+    --timeline-star-color: #F59E0B; /* Color for starred dots */
+    --timeline-bar-bg: rgba(240, 240, 240, 0.85); /* Background of the main timeline bar */
+    --timeline-dot-size: 10px; /* Diameter of a standard dot */
+    --timeline-tooltip-bg: #333; /* Background of the tooltip popup */
+    --timeline-tooltip-text: #fff; /* Text color for the tooltip popup */
+    --timeline-dot-cluster-size: 12px; /* Diameter of a clustered dot */
+    --timeline-main-text-color: #202124; /* Primary text color for UI elements like menus */
 }
 
 body.dark-theme {
+    /* -- Dark Theme Overrides -- */
     --timeline-dot-color: #5f6368;
     --timeline-dot-active-color: #8ab4f8;
     --timeline-bar-bg: rgba(30, 30, 30, 0.85);
     --timeline-tooltip-bg: #f0f0f0;
-    --timeline-tooltip-text: #202124; /* This is for the tooltip only */
-    /* --- NEW: Dedicated text color for UI elements --- */
-    --timeline-main-text-color: #e8eaed; /* Light text for dark theme */
+    --timeline-tooltip-text: #202124;
+    --timeline-main-text-color: #e8eaed;
 }
 
+/*
+ * ==================================
+ * Main Timeline Bar
+ * ==================================
+ * The fixed container on the right side of the page.
+ */
 .gemini-timeline-bar {
     position: fixed;
-    top: 76px;
+    top: 76px; /* Position below the header */
     right: 15px;
     width: 24px;
-    height: calc(100vh - 152px);
+    height: calc(100vh - 152px); /* Fill most of the vertical space */
     z-index: 9999;
     display: flex;
     flex-direction: column;
     align-items: center;
     border-radius: 12px;
     background-color: var(--timeline-bar-bg);
-    backdrop-filter: blur(5px);
+    backdrop-filter: blur(5px); /* Frosted glass effect */
     -webkit-backdrop-filter: blur(5px);
     transition: background-color 0.3s ease;
     overflow: hidden;
-    contain: layout paint;
+    contain: layout paint; /* Performance optimization */
     box-sizing: border-box;
 }
 
+/*
+ * ==================================
+ * Timeline Dots (Markers)
+ * ==================================
+ * Individual clickable markers on the timeline.
+ */
 .timeline-dot {
     position: absolute;
     left: 50%;
@@ -58,13 +76,14 @@ body.dark-theme {
 }
 
 .timeline-dot:hover {
-    transform: translateX(-50%) scale(1.5);
+    transform: translateX(-50%) scale(1.5); /* Enlarge on hover */
 }
 
+/* --- Dot States --- */
 .timeline-dot.active {
     background-color: var(--timeline-dot-active-color);
     transform: translateX(-50%) scale(1.6);
-    box-shadow: 0 0 8px 2px var(--timeline-dot-active-color);
+    box-shadow: 0 0 8px 2px var(--timeline-dot-active-color); /* Glow effect */
 }
 
 .timeline-dot.starred {
@@ -72,13 +91,14 @@ body.dark-theme {
 }
 
 .timeline-dot.starred.active {
-    box-shadow: 0 0 8px 2px var(--timeline-star-color);
+    box-shadow: 0 0 8px 2px var(--timeline-star-color); /* Starred glow effect */
 }
 
+/* --- Clustered Dot --- */
 .timeline-dot.clustered {
     width: var(--timeline-dot-cluster-size);
     height: var(--timeline-dot-cluster-size);
-    background-color: transparent;
+    background-color: transparent; /* Hollow appearance */
     border: 2px solid var(--timeline-dot-color);
 }
 
@@ -90,7 +110,7 @@ body.dark-theme {
     transform: translateX(-50%) scale(1.5);
     border-color: var(--timeline-dot-active-color);
     background-color: transparent;
-    box-shadow: none;
+    box-shadow: none; /* No glow for active clusters */
 }
 
 .timeline-dot.clustered.starred {
@@ -99,9 +119,15 @@ body.dark-theme {
 }
 
 .timeline-dot.clustered.starred:hover {
-    background-color: rgba(245, 158, 11, 0.2);
+    background-color: rgba(245, 158, 11, 0.2); /* Slight fill on hover */
 }
 
+/*
+ * ==================================
+ * Tooltip
+ * ==================================
+ * The popup that shows a summary on hover.
+ */
 .timeline-tooltip {
     position: fixed;
     background-color: var(--timeline-tooltip-bg);
@@ -111,16 +137,22 @@ body.dark-theme {
     font-size: 13px;
     line-height: 1.4;
     z-index: 10000;
-    pointer-events: none;
+    pointer-events: none; /* Allows clicks to pass through */
     opacity: 0;
     transform: scale(0.9);
     transition: opacity 0.15s ease-out, transform 0.15s ease-out;
     max-width: 250px;
-    white-space: pre-wrap;
+    white-space: pre-wrap; /* Respect newlines in the summary */
     word-break: break-word;
     box-shadow: 0 2px 10px rgba(0,0,0,0.2);
 }
 
+/*
+ * ==================================
+ * Cluster Menu
+ * ==================================
+ * The menu that appears when a clustered dot is clicked.
+ */
 .cluster-menu {
     position: fixed;
     z-index: 10001;
@@ -135,15 +167,13 @@ body.dark-theme {
     gap: 4px;
     max-width: 280px;
     border: 1px solid rgba(128, 128, 128, 0.2);
-    /* --- NEW: Limit menu height and add scrolling --- */
-    max-height: 220px; /* Max height for about 5 items */
-    overflow-y: auto; /* Show scrollbar only when needed */
+    max-height: 220px; /* Limit height to prevent overly long menus */
+    overflow-y: auto; /* Enable scrolling for long menus */
 }
 
 .cluster-menu-item {
     background-color: transparent;
     border: none;
-    /* --- MODIFIED: Use the new dedicated text color variable --- */
     color: var(--timeline-main-text-color);
     padding: 8px 12px;
     border-radius: 6px;
@@ -152,20 +182,21 @@ body.dark-theme {
     text-align: left;
     white-space: nowrap;
     overflow: hidden;
-    text-overflow: ellipsis;
+    text-overflow: ellipsis; /* Add "..." for long text */
     transition: background-color 0.2s ease;
     width: 100%;
     outline: none;
-    flex-shrink: 0; /* Prevent items from shrinking */
+    flex-shrink: 0; /* Prevent items from shrinking in flex container */
 }
 
 .cluster-menu-item:hover {
     background-color: rgba(128, 128, 128, 0.15);
 }
 
+/* --- Starred Menu Item --- */
 .cluster-menu-item.starred {
     position: relative;
-    padding-left: 24px;
+    padding-left: 24px; /* Make space for the star emoji */
 }
 
 .cluster-menu-item.starred::before {

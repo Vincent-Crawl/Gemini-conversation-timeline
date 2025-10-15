@@ -32,15 +32,70 @@
 - **v1.0.2** (2025-10-12): 修复了 Google 多账户（`/u/1/app` 等路径）下时间轴不加载的 Bug。
 - **v1.0.1** (2025-10-11): 扩大了 URL 匹配范围，解决了在部分页面（如新开会话）下插件不激活的问题。
 
-## 🔧 安装与使用 (适用于 Chrome/Edge)
+## 🔧 安装与使用
 
-1.  下载本仓库的源代码（点击页面右上角的 `Code` -> `Download ZIP`）。
-2.  解压下载的文件。
-3.  打开你的浏览器，访问 `chrome://extensions/` (Chrome) 或 `edge://extensions/` (Edge)。
-4.  在页面右上角，开启“开发者模式”。
-5.  点击“加载已解压的扩展程序”。
-6.  选择刚才解压出来的文件夹中的 **`extension`** 文件夹。
+### 普通用户
+
+1.  访问本项目的 [Releases 页面](https://github.com/Cologler/gemini-conversation-timeline/releases)。
+2.  下载最新版本的 `gemini-timeline-extension.zip` 文件。
+3.  解压下载的文件。
+4.  打开你的浏览器，访问 `chrome://extensions/` (Chrome) 或 `edge://extensions/` (Edge)。
+5.  在页面右上角，开启“开发者模式”。
+6.  将解压后的 **`extension`** 文件夹整个拖拽到浏览器窗口中进行安装。
 7.  完成！现在打开任意一个 Gemini 对话，时间轴就会出现在右侧。
+
+### 开发者
+
+如果你想修改或贡献代码，请遵循以下步骤：
+
+1.  **克隆仓库**:
+    ```bash
+    git clone https://github.com/Cologler/gemini-conversation-timeline.git
+    ```
+2.  **加载扩展**:
+    -   打开浏览器，访问 `chrome://extensions/` 或 `edge://extensions/`。
+    -   开启“开发者模式”。
+    -   点击“加载已解压的扩展程序”。
+    -   选择克隆到本地的仓库中的 **`extension`** 文件夹。
+3.  **开发**: 对 `extension` 文件夹内的代码进行修改。修改 `content.js` 或 `styles.css` 后，通常需要返回扩展管理页面，点击该扩展下方的“刷新”按钮来使更改生效。
+
+## 👨‍💻 开发者指南
+
+### 项目结构
+
+```
+.
+├── assets/              # 存放 README 中的图片、Logo 等静态资源
+├── extension/           # 扩展的核心代码
+│   ├── content.js       # 主要的逻辑脚本，负责 DOM 操作和时间轴功能
+│   ├── manifest.json    # 扩展的清单文件，定义了名称、权限、脚本等
+│   └── styles.css       # 时间轴的样式文件
+├── .gitignore
+├── LICENSE
+├── README.en-US.md
+└── README.md
+```
+
+### 核心逻辑详解
+
+本扩展的核心逻辑位于 `extension/content.js` 文件中。
+
+-   **`TimelineManager` Class**: 这是管理时间轴所有功能的核心类。它负责：
+    -   **UI 管理**: 注入时间轴和工具提示的 DOM 元素 (`injectTimelineUI`)，并根据对话内容动态渲染标记点 (`recalculateAndRenderMarkers`)。
+    -   **事件处理**: 设置所有用户交互的事件监听，包括点击跳转、长按收藏、悬停显示摘要等 (`setupEventListeners`)。
+    -   **状态跟踪**: 使用 `IntersectionObserver` 自动检测用户正在查看的对话回合，并在时间轴上高亮显示对应的标记点 (`setupIntersectionObserver`)。
+    -   **数据持久化**: 将用户的收藏（“starred”）信息存储在 `localStorage` 中，以便在不同会话间保持状态 (`loadStars`, `saveStars`)。
+
+-   **`guardianProcess` Function**: 这是一个守护进程函数，它通过 `setInterval` 周期性地运行。它的主要职责是：
+    -   **页面检测**: 判断当前页面是否为 Gemini 的对话页面 (`isChatRoute`)。
+    -   **生命周期管理**: 当用户导航到对话页面时，创建并初始化 `TimelineManager` 实例；当用户离开时，则销
+      毁实例以释放资源。这个机制保证了扩展在单页应用（SPA）的导航模式下能够正确地加载和卸载，避免了内存泄漏和不必要的后台计算。
+
+-   **代码风格**:
+    -   所有函数、方法和类都遵循 **JSDoc** 规范进行了详细注释，描述了其功能、参数和返回值。这有助于开发者快速理解代码库。
+    -   代码中的日志输出使用了 Emoji，以区分不同类型的消息（如初始化 ✨, 成功 ✅, 警告 ⚠️, 销毁 🔥）。
+
+欢迎通过提交 PR 或 Issue 来一起改进这个项目！
 
 ## 🙏 致谢
 
