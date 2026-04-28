@@ -5,7 +5,7 @@
  * Defines colors and sizes for both light and dark themes.
  */
 :root {
-    /* -- Light Theme Variables -- */
+    /* -- Light Theme Variables (Gemini Style) -- */
     --timeline-dot-color: #D1D5DB; /* Default color for timeline dots */
     --timeline-dot-active-color: #1a73e8; /* Color for the active dot */
     --timeline-star-color: #F59E0B; /* Color for starred dots */
@@ -15,6 +15,32 @@
     --timeline-tooltip-text: #fff; /* Text color for the tooltip popup */
     --timeline-dot-cluster-size: 12px; /* Diameter of a clustered dot */
     --timeline-main-text-color: #202124; /* Primary text color for UI elements like menus */
+}
+
+/*
+ * ==================================
+ * Doubao (豆包) Theme Variables
+ * ==================================
+ * Doubao uses a different color palette - more blue/cyan tones
+ */
+.doubao-theme-vars {
+    --timeline-dot-color: #94a3b8;
+    --timeline-dot-active-color: #2563eb;
+    --timeline-star-color: #f59e0b;
+    --timeline-bar-bg: rgba(248, 250, 252, 0.9);
+    --timeline-tooltip-bg: #1e293b;
+    --timeline-tooltip-text: #f8fafc;
+    --timeline-main-text-color: #1e293b;
+}
+
+body.dark-theme .doubao-theme-vars,
+html.dark .doubao-theme-vars {
+    --timeline-dot-color: #64748b;
+    --timeline-dot-active-color: #60a5fa;
+    --timeline-bar-bg: rgba(30, 41, 59, 0.9);
+    --timeline-tooltip-bg: #f1f5f9;
+    --timeline-tooltip-text: #1e293b;
+    --timeline-main-text-color: #f1f5f9;
 }
 
 body.dark-theme {
@@ -51,6 +77,50 @@ body.dark-theme {
     overflow: hidden;
     contain: layout paint; /* Performance optimization */
     box-sizing: border-box;
+}
+
+/*
+ * ==================================
+ * Doubao Timeline Bar
+ * ==================================
+ * Timeline bar styled to match Doubao's UI
+ */
+.doubao-timeline-bar {
+    position: fixed;
+    top: 70px;
+    right: 12px;
+    width: 26px;
+    height: calc(100vh - 140px);
+    z-index: 9999;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    border-radius: 13px;
+    background-color: rgba(255, 255, 255, 0.95);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    transition: all 0.3s ease;
+    overflow: hidden;
+    contain: layout paint;
+    box-sizing: border-box;
+    border: 1px solid rgba(226, 232, 240, 0.8);
+    box-shadow: 0 2px 12px rgba(0, 0, 0, 0.08);
+}
+
+html.dark .doubao-timeline-bar,
+body.dark-theme .doubao-timeline-bar {
+    background-color: rgba(30, 41, 59, 0.95);
+    border-color: rgba(51, 65, 85, 0.8);
+    box-shadow: 0 2px 12px rgba(0, 0, 0, 0.2);
+}
+
+.doubao-timeline-bar:hover {
+    background-color: rgba(255, 255, 255, 0.98);
+}
+
+html.dark .doubao-timeline-bar:hover,
+body.dark-theme .doubao-timeline-bar:hover {
+    background-color: rgba(30, 41, 59, 0.98);
 }
 
 /*
@@ -206,4 +276,153 @@ body.dark-theme {
     top: 50%;
     transform: translateY(-50%);
     font-size: 12px;
+}
+
+/*
+ * ==================================
+ * Doubao Specific Dot Styles
+ * ==================================
+ * Custom styles for Doubao timeline dots
+ */
+.doubao-timeline-bar .timeline-dot {
+    width: 10px;
+    height: 10px;
+    background-color: #cbd5e1;
+    border-radius: 50%;
+    transition: all 0.2s ease;
+}
+
+html.dark .doubao-timeline-bar .timeline-dot,
+body.dark-theme .doubao-timeline-bar .timeline-dot {
+    background-color: #64748b;
+}
+
+.doubao-timeline-bar .timeline-dot:hover {
+    transform: translateX(-50%) scale(1.6);
+    background-color: #94a3b8;
+}
+
+html.dark .doubao-timeline-bar .timeline-dot:hover,
+body.dark-theme .doubao-timeline-bar .timeline-dot:hover {
+    background-color: #94a3b8;
+}
+
+.doubao-timeline-bar .timeline-dot.active {
+    background-color: #2563eb;
+    transform: translateX(-50%) scale(1.7);
+    box-shadow: 0 0 10px 3px rgba(37, 99, 235, 0.5);
+}
+
+html.dark .doubao-timeline-bar .timeline-dot.active,
+body.dark-theme .doubao-timeline-bar .timeline-dot.active {
+    background-color: #60a5fa;
+    box-shadow: 0 0 10px 3px rgba(96, 165, 250, 0.5);
+}
+
+.doubao-timeline-bar .timeline-dot.starred {
+    background-color: #f59e0b;
+}
+
+.doubao-timeline-bar .timeline-dot.starred.active {
+    box-shadow: 0 0 10px 3px rgba(245, 158, 11, 0.5);
+}
+
+.doubao-timeline-bar .timeline-dot.clustered {
+    width: 12px;
+    height: 12px;
+    background-color: transparent;
+    border: 2px solid #cbd5e1;
+}
+
+html.dark .doubao-timeline-bar .timeline-dot.clustered,
+body.dark-theme .doubao-timeline-bar .timeline-dot.clustered {
+    border-color: #64748b;
+}
+
+.doubao-timeline-bar .timeline-dot.clustered:hover {
+    transform: translateX(-50%) scale(1.5);
+    background-color: rgba(148, 163, 184, 0.2);
+}
+
+.doubao-timeline-bar .timeline-dot.clustered.active {
+    transform: translateX(-50%) scale(1.6);
+    border-color: #2563eb;
+    background-color: transparent;
+    box-shadow: none;
+}
+
+html.dark .doubao-timeline-bar .timeline-dot.clustered.active,
+body.dark-theme .doubao-timeline-bar .timeline-dot.clustered.active {
+    border-color: #60a5fa;
+}
+
+.doubao-timeline-bar .timeline-dot.clustered.starred {
+    border-color: #f59e0b;
+}
+
+.doubao-timeline-bar .timeline-dot.clustered.starred:hover {
+    background-color: rgba(245, 158, 11, 0.15);
+}
+
+/*
+ * ==================================
+ * Doubao Tooltip & Menu Styles
+ * ==================================
+ */
+.doubao-timeline-bar + .timeline-tooltip,
+.doubao-timeline-bar ~ .timeline-tooltip {
+    background-color: #1e293b;
+    color: #f8fafc;
+    border-radius: 8px;
+    padding: 8px 14px;
+    font-size: 13px;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15);
+}
+
+html.dark .doubao-timeline-bar + .timeline-tooltip,
+html.dark .doubao-timeline-bar ~ .timeline-tooltip,
+body.dark-theme .doubao-timeline-bar + .timeline-tooltip,
+body.dark-theme .doubao-timeline-bar ~ .timeline-tooltip {
+    background-color: #f1f5f9;
+    color: #1e293b;
+}
+
+.doubao-timeline-bar + .cluster-menu,
+.doubao-timeline-bar ~ .cluster-menu {
+    background-color: rgba(255, 255, 255, 0.98);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid rgba(226, 232, 240, 0.9);
+    border-radius: 10px;
+    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.12);
+    padding: 8px;
+    gap: 4px;
+}
+
+html.dark .doubao-timeline-bar + .cluster-menu,
+html.dark .doubao-timeline-bar ~ .cluster-menu,
+body.dark-theme .doubao-timeline-bar + .cluster-menu,
+body.dark-theme .doubao-timeline-bar ~ .cluster-menu {
+    background-color: rgba(30, 41, 59, 0.98);
+    border-color: rgba(51, 65, 85, 0.9);
+}
+
+.doubao-timeline-bar + .cluster-menu .cluster-menu-item,
+.doubao-timeline-bar ~ .cluster-menu .cluster-menu-item {
+    padding: 10px 14px;
+    border-radius: 8px;
+    font-size: 13px;
+    transition: all 0.15s ease;
+}
+
+.doubao-timeline-bar + .cluster-menu .cluster-menu-item:hover,
+.doubao-timeline-bar ~ .cluster-menu .cluster-menu-item:hover {
+    background-color: rgba(37, 99, 235, 0.08);
+}
+
+html.dark .doubao-timeline-bar + .cluster-menu .cluster-menu-item:hover,
+html.dark .doubao-timeline-bar ~ .cluster-menu .cluster-menu-item:hover,
+body.dark-theme .doubao-timeline-bar + .cluster-menu .cluster-menu-item:hover,
+body.dark-theme .doubao-timeline-bar ~ .cluster-menu .cluster-menu-item:hover {
+    background-color: rgba(96, 165, 250, 0.15);
 }
