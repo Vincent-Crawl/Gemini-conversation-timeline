@@ -4,651 +4,1446 @@ console.log("📍 Current URL:", location.href);
 console.log("📂 Pathname:", location.pathname);
 
 /**
- * Manages the entire lifecycle of the timeline feature.
- * This includes creating the UI, tracking conversation turns,
- * handling user interactions, and cleaning up when done.
+ * 平台接口 - 定义不同平台需要实现的方法
+ * 这是抽象层，允许 TimelineManager 与不同平台解耦
  */
-class TimelineManager {
+class Platform {
     /**
-     * Initializes the state of the TimelineManager.
+     * 检查是否是聊天页面
+     * @param {string} pathname URL 路径名
+     * @returns {boolean}
      */
-    constructor() {
-        /** @type {HTMLElement|null} The element that scrolls the conversation. */
-        this.scrollContainer = null;
-        /** @type {HTMLElement|null} The element containing the conversation messages. */
-        this.conversationContainer = null;
-        /** @type {Array<Object>} An array of all markers, including clustered ones. */
-        this.markers = [];
-        /** @type {Array<Object>} An array of markers to be displayed on the timeline (after clustering). */
-        this.displayMarkers = [];
-        /** @type {string|null} The ID of the currently active (visible) conversation turn. */
-        this.activeTurnId = null;
-        /** @type {{timelineBar: HTMLElement|null, tooltip: HTMLElement|null}} UI elements. */
-        this.ui = { timelineBar: null, tooltip: null };
-        /** @type {IntersectionObserver|null} Observer to detect which turn is visible. */
-        this.intersectionObserver = null;
-        /** @type {string|null} The ID of the current conversation. */
-        this.conversationId = null;
-        /** @type {Set<string>} A set of IDs for starred turns. */
-        this.starred = new Set();
-        /** @type {Map<string, Object>} A map from turn ID to marker object for quick lookups. */
-        this.markerMap = new Map();
-        /** @type {number|null} Timer for long-press actions. */
-        this.longPressTimer = null;
-        /** @type {boolean} Flag to indicate if a long-press was triggered. */
-        this.longPressTriggered = false;
-        /** @type {number} The last known count of user turns to detect changes. */
-        this.lastUserTurnCount = -1;
-        /** @type {number|null} Interval ID for polling for new messages. */
-        this.pollingInterval = null;
-        /** @type {string|null} The CSS selector for user turn elements. */
-        this.userTurnSelector = null;
-        /** @type {boolean} Flag to prevent the intersection observer from firing during programmatic scrolling. */
-        this.isProgrammaticScroll = false;
-        /** @type {Function} A debounced version of the recalculateAndRenderMarkers method. */
-        this.debouncedRecalculate = this.debounce(this.recalculateAndRenderMarkers, 750);
-        /** @type {Function|null} A bound event listener for closing the cluster menu. */
-        this.boundCloseMenuOnClickOutside = null;
+    static isChatRoute(pathname) {
+        throw new Error("isChatRoute must be implemented by subclass");
     }
 
     /**
-     * The main entry point to start the timeline feature.
-     * It finds critical elements, injects UI, sets up listeners,
-     * and starts the process of rendering markers.
-     * @returns {Promise<void>}
+     * 从 URL 路径中提取会话 ID
+     * @param {string} pathname URL 路径名
+     * @returns {string} 会话 ID 或 'new-chat'
      */
-    async init() {
-        console.log("✨ Timeline: Initializing...");
-        const elementsFound = await this.findCriticalElements();
-        if (!elementsFound) {
-            console.log("⚠️ Timeline: Critical elements not found. Aborting initialization for now.");
-            if (window.timelineManagerInstance) {
-                window.timelineManagerInstance.destroy();
-                window.timelineManagerInstance = null;
-            }
-            return;
-        }
-        this.injectTimelineUI();
-        this.setupEventListeners();
-        this.setupIntersectionObserver();
-        this.conversationId = this.extractConversationIdFromPath(location.pathname);
-        this.loadStars();
-        this.debouncedRecalculate();
-        this.startPolling();
-        console.log(`✅ Timeline: Initialized successfully using selector: '${this.userTurnSelector}'`);
+    static extractConversationId(pathname) {
+        throw new Error("extractConversationId must be implemented by subclass");
     }
 
     /**
-     * Finds and sets the critical DOM elements required for the timeline to function.
-     * @returns {Promise<boolean>} A promise that resolves to true if all elements are found, false otherwise.
+     * 获取滚动容器选择器
+     * @returns {string} CSS 选择器
      */
-    async findCriticalElements() {
-        console.log("🔍 Timeline: Searching for critical elements...");
-        
-        const mainContainer = await this.waitForElement('main', 8000);
-        if (!mainContainer) {
-            console.error("❌ Timeline: Could not find the main content container of the page.");
-            return false;
-        }
-
-        console.log("✓ Timeline: Found main container");
-
-        this.scrollContainer = mainContainer; 
-        this.conversationContainer = mainContainer;
-
-        const potentialSelectors = ['div.user-query-container', 'user-query'];
-        for (const selector of potentialSelectors) {
-            if (document.querySelector(selector)) {
-                this.userTurnSelector = selector;
-                console.log(`✓ Timeline: Found user message selector: '${selector}'`);
-                break;
-            }
-        }
-
-        if (!this.userTurnSelector) {
-            this.userTurnSelector = potentialSelectors[0];
-            console.log(`ℹ️ Timeline: No messages yet, defaulting to selector: '${this.userTurnSelector}'`);
-        }
-        
-        console.log("✓ Timeline: Found page structure. Ready to initialize.");
-        return true; 
-    }
-    
-    /**
-     * Scans the DOM for user messages, calculates their positions,
-     * clusters them if necessary, and renders the timeline markers.
-     */
-    recalculateAndRenderMarkers() {
-        if (!this.conversationContainer || !this.ui.timelineBar || !this.userTurnSelector) return;
-        const userTurnElements = Array.from(this.conversationContainer.querySelectorAll(this.userTurnSelector));
-        const totalTurns = userTurnElements.length;
-
-        if (totalTurns === this.lastUserTurnCount) return; 
-        
-        this.lastUserTurnCount = totalTurns;
-        
-        if (totalTurns === 0) { 
-            this.ui.timelineBar.innerHTML = '';
-            console.log("📭 Timeline: No user messages found yet. Timeline is ready and waiting.");
-            return; 
-        }
-
-        console.log(`📊 Timeline: Detected ${totalTurns} turns. Re-rendering markers.`);
-        this.ui.timelineBar.innerHTML = '';
-        this.markerMap.clear();
-        this.markers = userTurnElements.map((el, index) => {
-            const container = el.closest('message-content') || el;
-            if (!container) return null;
-            let id = container.id || `marker-${Math.random().toString(36).substr(2, 9)}`;
-            container.id = id;
-            let n = 0.5;
-            if (totalTurns > 1) { const ratio = index / (totalTurns - 1); n = 0.05 + (ratio * 0.90); }
-            const summaryText = el.textContent || '';
-            const m = { id, element: el, summary: this.normalizeText(summaryText), n, dotElement: null, starred: this.starred.has(id), clusterSize: 1, clusteredMarkers: [] };
-            this.markerMap.set(m.id, m);
-            return m;
-        }).filter(Boolean);
-        
-        const displayMarkers = [];
-        let lastN = -Infinity;
-        const minVSeparation = 0.035;
-
-        this.markers.forEach(marker => {
-            if ((lastN === -Infinity) || (marker.n - lastN > minVSeparation)) {
-                marker.clusterSize = 1;
-                marker.clusteredMarkers = [];
-                displayMarkers.push(marker);
-                lastN = marker.n;
-            } else {
-                const lastDisplayMarker = displayMarkers[displayMarkers.length - 1];
-                if (lastDisplayMarker) {
-                    if (lastDisplayMarker.clusterSize === 1) {
-                        lastDisplayMarker.clusteredMarkers.push(lastDisplayMarker);
-                    }
-                    lastDisplayMarker.clusteredMarkers.push(marker);
-                    lastDisplayMarker.clusterSize++;
-                }
-            }
-        });
-        
-        this.displayMarkers = displayMarkers;
-
-        this.displayMarkers.forEach(marker => {
-            const dot = document.createElement('button');
-            dot.className = 'timeline-dot';
-            dot.dataset.targetTurnId = marker.id;
-            dot.style.top = `calc(${marker.n * 100}% - var(--timeline-dot-size) / 2)`;
-            
-            if (marker.clusterSize > 1) dot.classList.add('clustered');
-            
-            this.ui.timelineBar.appendChild(dot);
-            
-            marker.dotElement = dot;
-        });
-        this.updateIntersectionObserverTargets();
-        this.updateAllMarkersUI();
+    static getScrollContainerSelector() {
+        throw new Error("getScrollContainerSelector must be implemented by subclass");
     }
 
     /**
-     * Starts a polling mechanism to periodically check for new messages in the conversation.
+     * 获取对话容器选择器
+     * @returns {string} CSS 选择器
      */
-    startPolling() {
-        this.stopPolling();
-        this.pollingInterval = setInterval(() => {
-            if (!this.conversationContainer || !this.userTurnSelector) return;
-            const currentTurnCount = this.conversationContainer.querySelectorAll(this.userTurnSelector).length;
-            if (currentTurnCount !== this.lastUserTurnCount) {
-                this.debouncedRecalculate();
-            }
-        }, 1000);
-    }
-    
-    /**
-     * Sets up all necessary event listeners for the timeline UI.
-     * This includes clicks, hover, and long-press actions on the timeline dots.
-     */
-    setupEventListeners() {
-        this.onTimelineBarClick = (e) => {
-            const dot = e.target.closest('.timeline-dot');
-            if (dot && !this.longPressTriggered) {
-                const targetId = dot.dataset.targetTurnId;
-                const marker = this.displayMarkers.find(m => m.id === targetId);
-
-                if (!marker) return;
-
-                if (marker.clusterSize > 1) {
-                    this.hideTooltip();
-                    this.showClusterMenu(marker, dot);
-                    return;
-                }
-                
-                const userQueryElement = marker.element;
-                const targetElement = userQueryElement ? (userQueryElement.closest('message-content') || userQueryElement) : null;
-
-                if (targetElement && document.body.contains(targetElement)) {
-                    this.isProgrammaticScroll = true;
-                    this.activeTurnId = targetId;
-                    this.updateAllMarkersUI();
-                    targetElement.scrollIntoView({ behavior: 'instant', block: 'start' });
-                    if (this.scrollContainer) {
-                        this.scrollContainer.scrollBy({ top: -80, behavior: 'instant' });
-                    }
-                    setTimeout(() => { this.isProgrammaticScroll = false; }, 100);
-                } else {
-                   console.warn(`⚠️ Timeline: Could not find target element for ID ${targetId}. Forcing a recalculation.`);
-                   this.lastUserTurnCount = -1;
-                   this.recalculateAndRenderMarkers();
-                }
-            }
-        };
-
-        this.ui.timelineBar.addEventListener('pointerdown', (e) => {
-            const dot = e.target.closest('.timeline-dot');
-            if (dot) {
-                this.longPressTriggered = false;
-
-                const targetId = dot.dataset.targetTurnId;
-                const marker = this.displayMarkers.find(m => m.id === targetId);
-                
-                if (marker && marker.clusterSize > 1) {
-                    this.longPressTimer = setTimeout(() => {
-                        this.longPressTriggered = true;
-                        this.hideTooltip();
-                        this.showClusterMenu(marker, dot);
-                    }, 500);
-                    return;
-                }
-
-                this.longPressTimer = setTimeout(() => {
-                    this.longPressTriggered = true;
-                    this.toggleStar(targetId);
-                }, 500);
-            }
-        });
-        
-        this.onPointerUp = () => clearTimeout(this.longPressTimer);
-        this.ui.timelineBar.addEventListener('click', this.onTimelineBarClick);
-        this.ui.timelineBar.addEventListener('pointerup', this.onPointerUp);
-        this.ui.timelineBar.addEventListener('pointerleave', this.onPointerUp);
-        this.ui.timelineBar.addEventListener('mouseover', (e) => { if (e.target.closest('.timeline-dot')) this.showTooltipForDot(e.target.closest('.timeline-dot')); });
-        this.ui.timelineBar.addEventListener('mouseout', () => this.hideTooltip());
-        window.addEventListener('resize', this.debouncedRecalculate);
-    }
-    
-    /**
-     * Creates a debounced function that delays invoking `func` until after `wait` milliseconds
-     * have elapsed since the last time the debounced function was invoked.
-     * @param {Function} func The function to debounce.
-     * @param {number} wait The number of milliseconds to delay.
-     * @returns {Function} Returns the new debounced function.
-     */
-    debounce(func, wait) {
-        let timeout;
-        return (...args) => {
-            clearTimeout(timeout);
-            timeout = setTimeout(() => func.apply(this, args), wait);
-        };
+    static getConversationContainerSelector() {
+        throw new Error("getConversationContainerSelector must be implemented by subclass");
     }
 
     /**
-     * Sets up the IntersectionObserver to track which conversation turn is currently visible on the screen.
+     * 获取用户消息选择器列表（按优先级排序）
+     * @returns {Array<string>} CSS 选择器数组
      */
-    setupIntersectionObserver() {
-        if (!this.scrollContainer) { console.error("❌ Timeline: Cannot setup IntersectionObserver, scroll container not found."); return; }
-        this.intersectionObserver = new IntersectionObserver(entries => {
-            if (this.isProgrammaticScroll) return;
-            let topMostVisibleEntry = null;
-            let minTop = Infinity;
-            entries.forEach(entry => {
-                if (entry.isIntersecting) {
-                    const top = entry.boundingClientRect.top;
-                    if (top < minTop) { minTop = top; topMostVisibleEntry = entry; }
-                }
-            });
-            if (topMostVisibleEntry) {
-                const visibleElement = topMostVisibleEntry.target;
-                let newActiveId = null;
-                for (const [id, marker] of this.markerMap.entries()) {
-                    if (marker.element === visibleElement) { newActiveId = id; break; }
-                }
-                if (newActiveId && newActiveId !== this.activeTurnId) {
-                    this.activeTurnId = newActiveId;
-                    this.updateAllMarkersUI();
-                }
-            }
-        }, { root: this.scrollContainer, threshold: 0.1 });
-        this.updateIntersectionObserverTargets();
-    }
-    
-    /**
-     * Displays a context menu for a clustered marker, allowing the user to select an individual message.
-     * @param {Object} marker The clustered marker object.
-     * @param {HTMLElement} dotElement The DOM element of the marker dot.
-     */
-    showClusterMenu(marker, dotElement) {
-        this.closeClusterMenu();
-
-        const menu = document.createElement('div');
-        menu.className = 'cluster-menu';
-
-        const markersToShow = marker.clusteredMarkers.length > 0 ? marker.clusteredMarkers : [marker];
-
-        markersToShow.forEach(itemMarker => {
-            const menuItem = document.createElement('button');
-            menuItem.className = 'cluster-menu-item';
-            menuItem.textContent = itemMarker.summary.substring(0, 50) + (itemMarker.summary.length > 50 ? '...' : '');
-            if (this.starred.has(itemMarker.id)) {
-                menuItem.classList.add('starred');
-            }
-
-            let itemLongPressTimer = null;
-            let itemLongPressTriggered = false;
-
-            menuItem.addEventListener('pointerdown', () => {
-                itemLongPressTriggered = false;
-                itemLongPressTimer = setTimeout(() => {
-                    itemLongPressTriggered = true;
-                    this.toggleStar(itemMarker.id);
-                    menuItem.classList.toggle('starred', this.starred.has(itemMarker.id));
-                }, 500);
-            });
-
-            menuItem.addEventListener('pointerup', () => {
-                clearTimeout(itemLongPressTimer);
-            });
-            
-            menuItem.addEventListener('click', () => {
-                if (itemLongPressTriggered) return;
-
-                const targetElement = itemMarker.element.closest('message-content') || itemMarker.element;
-                if (targetElement) {
-                    this.isProgrammaticScroll = true;
-                    this.activeTurnId = itemMarker.id;
-                    this.updateAllMarkersUI();
-                    targetElement.scrollIntoView({ behavior: 'instant', block: 'start' });
-                    if (this.scrollContainer) {
-                        this.scrollContainer.scrollBy({ top: -80, behavior: 'instant' });
-                    }
-                    setTimeout(() => { this.isProgrammaticScroll = false; }, 100);
-                }
-                this.closeClusterMenu();
-            });
-            menu.appendChild(menuItem);
-        });
-
-        document.body.appendChild(menu);
-
-        const dotRect = dotElement.getBoundingClientRect();
-        const menuRect = menu.getBoundingClientRect();
-        menu.style.top = `${dotRect.top + dotRect.height / 2 - menuRect.height / 2}px`;
-        menu.style.left = `${dotRect.left - menuRect.width - 12}px`;
-        
-        this.boundCloseMenuOnClickOutside = (event) => {
-            if (!menu.contains(event.target) && event.target !== dotElement) {
-                this.closeClusterMenu();
-            }
-        };
-        setTimeout(() => window.addEventListener('click', this.boundCloseMenuOnClickOutside), 0);
-    }
-    
-    /**
-     * Closes the cluster menu if it's open and removes its event listeners.
-     */
-    closeClusterMenu() {
-        const existingMenu = document.querySelector('.cluster-menu');
-        if (existingMenu) {
-            existingMenu.remove();
-        }
-        if (this.boundCloseMenuOnClickOutside) {
-            window.removeEventListener('click', this.boundCloseMenuOnClickOutside);
-            this.boundCloseMenuOnClickOutside = null;
-        }
+    static getUserTurnSelectors() {
+        throw new Error("getUserTurnSelectors must be implemented by subclass");
     }
 
     /**
-     * Updates the IntersectionObserver to observe the current set of user message elements.
+     * 获取目标元素（用于滚动定位）
+     * @param {HTMLElement} userQueryElement 用户消息元素
+     * @returns {HTMLElement} 目标元素
      */
-    updateIntersectionObserverTargets() {
-        if (!this.intersectionObserver || !this.conversationContainer || !this.userTurnSelector) return;
-        this.intersectionObserver.disconnect();
-        this.conversationContainer.querySelectorAll(this.userTurnSelector).forEach(el => this.intersectionObserver.observe(el));
+    static getTargetElement(userQueryElement) {
+        throw new Error("getTargetElement must be implemented by subclass");
     }
 
     /**
-     * Stops the polling mechanism.
+     * 获取时间轴容器类名
+     * @returns {string} CSS 类名
      */
-    stopPolling() { if (this.pollingInterval) clearInterval(this.pollingInterval); this.pollingInterval = null; }
-
-    /**
-     * Injects the timeline bar and tooltip elements into the page's DOM.
-     */
-    injectTimelineUI() {
-        if (document.querySelector('.gemini-timeline-bar')) return;
-        let timelineBar = document.createElement('div');
-        timelineBar.className = 'gemini-timeline-bar';
-        document.body.appendChild(timelineBar);
-        this.ui.timelineBar = timelineBar;
-        let tooltip = document.createElement('div');
-        tooltip.className = 'timeline-tooltip';
-        document.body.appendChild(tooltip);
-        this.ui.tooltip = tooltip;
-        console.log("✓ Timeline: UI injected successfully");
-    }
-    
-    /**
-     * Updates the visual state of all markers (e.g., active, starred) based on the current state.
-     */
-    updateAllMarkersUI() {
-        if (!this.ui.timelineBar || !this.displayMarkers) return;
-
-        this.displayMarkers.forEach(marker => {
-            if (marker.dotElement) {
-                const isActive = marker.id === this.activeTurnId ||
-                                 (marker.clusterSize > 1 && marker.clusteredMarkers.some(m => m.id === this.activeTurnId));
-                marker.dotElement.classList.toggle('active', isActive);
-
-                const isStarred = this.starred.has(marker.id) ||
-                                  (marker.clusterSize > 1 && marker.clusteredMarkers.some(m => this.starred.has(m.id)));
-                marker.dotElement.classList.toggle('starred', isStarred);
-            }
-        });
+    static getTimelineBarClass() {
+        throw new Error("getTimelineBarClass must be implemented by subclass");
     }
 
     /**
-     * Waits for a specific element to appear in the DOM.
-     * @param {string} selector The CSS selector of the element to wait for.
-     * @param {number} [timeout=15000] The maximum time to wait in milliseconds.
-     * @returns {Promise<Element|null>} A promise that resolves with the element or null if it times out.
+     * 获取主题类名
+     * @returns {string|null} CSS 类名或 null
      */
-    waitForElement(selector, timeout = 15000) {
-        return new Promise((resolve) => {
-            let el = document.querySelector(selector);
-            if (el) return resolve(el);
-            const observer = new MutationObserver(() => {
-                el = document.querySelector(selector);
-                if (el) { observer.disconnect(); resolve(el); }
-            });
-            observer.observe(document.body, { childList: true, subtree: true });
-            setTimeout(() => { observer.disconnect(); resolve(document.querySelector(selector)); }, timeout);
-        });
+    static getThemeClass() {
+        throw new Error("getThemeClass must be implemented by subclass");
     }
 
     /**
-     * Normalizes a string by replacing multiple whitespace characters with a single space and trimming.
-     * @param {string} text The text to normalize.
-     * @returns {string} The normalized text.
+     * 获取滚动偏移量
+     * @returns {number} 像素值
      */
-    normalizeText(text) { return text.replace(/\s+/g, ' ').trim(); }
-    
-    // ====================================================================================
-    // --- MODIFICATION START: 增强 extractConversationIdFromPath 以适应多种 URL 格式 ---
-    // ====================================================================================
+    static getScrollOffset() {
+        throw new Error("getScrollOffset must be implemented by subclass");
+    }
+
     /**
-     * Extracts the conversation ID from the window's pathname.
-     * Handles various URL structures used by Gemini.
-     * @param {string} pathname The URL pathname to parse.
-     * @returns {string} The extracted conversation ID or 'new-chat' if not found.
+     * 等待关键元素加载
+     * @param {Function} waitForElement 等待元素的函数
+     * @returns {Promise<HTMLElement|null>}
      */
-    extractConversationIdFromPath(pathname) {
-        // 这个正则表达式现在可以匹配:
-        // 1. /app/c/some-id
-        // 2. /u/0/app/c/some-id
-        // 3. /gem/some-name/some-id (新增)
-        // 4. /u/0/gem/some-name/some-id (新增)
-        // 它会捕获最后一部分作为 ID
+    static async waitForCriticalElements(waitForElement) {
+        throw new Error("waitForCriticalElements must be implemented by subclass");
+    }
+
+    /**
+     * 检测当前是否是此平台
+     * @returns {boolean}
+     */
+    static isCurrentPlatform() {
+        throw new Error("isCurrentPlatform must be implemented by subclass");
+    }
+
+    /**
+     * 检测消息元素是否是用户消息
+     * @param {HTMLElement} element 消息元素
+     * @returns {boolean}
+     */
+    static isUserMessage(element) {
+        throw new Error("isUserMessage must be implemented by subclass");
+    }
+
+    /**
+     * 获取消息内容摘要
+     * @param {HTMLElement} element 消息元素
+     * @returns {string}
+     */
+    static getMessageSummary(element) {
+        throw new Error("getMessageSummary must be implemented by subclass");
+    }
+}
+
+/**
+ * Gemini 平台适配器 - 实现 Gemini 网页的所有平台特定逻辑
+ * 保持原有 Gemini 识别逻辑不变
+ */
+class GeminiPlatform extends Platform {
+    /**
+     * 检测当前是否是 Gemini 平台
+     * @returns {boolean}
+     */
+    static isCurrentPlatform() {
+        return location.hostname.includes('gemini.google.com');
+    }
+
+    /**
+     * 检查是否是 Gemini 聊天页面
+     * @param {string} pathname URL 路径名
+     * @returns {boolean}
+     */
+    static isChatRoute(pathname) {
+        return pathname.match(/^\/u\/\d+\/(app|gem)/) || pathname.startsWith('/app') || pathname.startsWith('/gem');
+    }
+
+    /**
+     * 从 URL 路径中提取 Gemini 会话 ID
+     * @param {string} pathname URL 路径名
+     * @returns {string} 会话 ID 或 'new-chat'
+     */
+    static extractConversationId(pathname) {
         const match = pathname.match(/(?:\/app|\/gem\/[^/]+)\/([^/?]+)/);
         return match ? match[1] : 'new-chat';
     }
-    // ====================================================================================
-    // --- MODIFICATION END ---
-    // ====================================================================================
-    
+
     /**
-     * Shows a tooltip with a summary for a given timeline dot.
-     * @param {HTMLElement} dot The timeline dot element being hovered over.
+     * 获取 Gemini 滚动容器选择器
+     * @returns {string} CSS 选择器
      */
-    showTooltipForDot(dot) {
-        const id = dot.dataset.targetTurnId;
-        const marker = this.displayMarkers.find(m => m.id === id);
-        if (marker && marker.summary) {
-            let tooltipText = marker.summary;
-            let prefix = '';
+    static getScrollContainerSelector() {
+        return 'main';
+    }
 
-            const isStarred = this.starred.has(marker.id) ||
-                              (marker.clusterSize > 1 && marker.clusteredMarkers.some(m => this.starred.has(m.id)));
+    /**
+     * 获取 Gemini 对话容器选择器
+     * @returns {string} CSS 选择器
+     */
+    static getConversationContainerSelector() {
+        return 'main';
+    }
 
-            if (isStarred) {
-                prefix += '⭐ ';
+    /**
+     * 获取 Gemini 用户消息选择器列表
+     * @returns {Array<string>} CSS 选择器数组
+     */
+    static getUserTurnSelectors() {
+        return ['div.user-query-container', 'user-query'];
+    }
+
+    /**
+     * 检测消息元素是否是用户消息
+     * @param {HTMLElement} element 消息元素
+     * @returns {boolean}
+     */
+    static isUserMessage(element) {
+        return element.classList.contains('user-query-container') || 
+               element.tagName.toLowerCase() === 'user-query';
+    }
+
+    /**
+     * 获取 Gemini 目标元素
+     * @param {HTMLElement} userQueryElement 用户消息元素
+     * @returns {HTMLElement} 目标元素
+     */
+    static getTargetElement(userQueryElement) {
+        return userQueryElement.closest('message-content') || userQueryElement;
+    }
+
+    /**
+     * 获取 Gemini 时间轴容器类名
+     * @returns {string} CSS 类名
+     */
+    static getTimelineBarClass() {
+        return 'gemini-timeline-bar';
+    }
+
+    /**
+     * 获取 Gemini 主题类名
+     * @returns {string|null} CSS 类名或 null
+     */
+    static getThemeClass() {
+        return document.body.classList.contains('dark-theme') ? 'dark-theme' : null;
+    }
+
+    /**
+     * 获取 Gemini 滚动偏移量
+     * @returns {number} 像素值
+     */
+    static getScrollOffset() {
+        return -80;
+    }
+
+    /**
+     * 等待 Gemini 关键元素加载
+     * @param {Function} waitForElement 等待元素的函数
+     * @returns {Promise<HTMLElement|null>}
+     */
+    static async waitForCriticalElements(waitForElement) {
+        return await waitForElement('main', 8000);
+    }
+
+    /**
+     * 获取消息内容摘要
+     * @param {HTMLElement} element 消息元素
+     * @returns {string}
+     */
+    static getMessageSummary(element) {
+        const text = element.textContent || '';
+        return text.substring(0, 100).replace(/\s+/g, ' ').trim() + (text.length > 100 ? '...' : '');
+    }
+}
+
+/**
+ * 豆包平台适配器 - 实现豆包网页的所有平台特定逻辑
+ * 豆包 URL: https://www.doubao.com/chat/
+ */
+class DoubaoPlatform extends Platform {
+    /**
+     * 检测当前是否是豆包平台
+     * @returns {boolean}
+     */
+    static isCurrentPlatform() {
+        return location.hostname.includes('doubao.com');
+    }
+
+    /**
+     * 检查是否是豆包聊天页面
+     * 豆包路由格式: /chat/, /chat/{threadId}
+     * @param {string} pathname URL 路径名
+     * @returns {boolean}
+     */
+    static isChatRoute(pathname) {
+        return pathname.startsWith('/chat') || pathname === '/' || pathname === '';
+    }
+
+    /**
+     * 从 URL 路径中提取豆包会话 ID
+     * 豆包 URL 格式: /chat/{threadId} 或 /chat
+     * @param {string} pathname URL 路径名
+     * @returns {string} 会话 ID 或 'new-chat'
+     */
+    static extractConversationId(pathname) {
+        const match = pathname.match(/\/chat\/([^/?]+)/);
+        if (match) {
+            return match[1];
+        }
+        const activeChat = document.querySelector('[data-testid="chat_list_thread_item"][aria-current="page"]');
+        if (activeChat) {
+            const href = activeChat.getAttribute('href') || activeChat.dataset.threadId;
+            if (href) {
+                const threadMatch = href.match(/\/chat\/([^/?]+)/);
+                if (threadMatch) return threadMatch[1];
             }
+        }
+        return 'new-chat';
+    }
 
-            if (marker.clusterSize > 1) {
-                prefix += `[${marker.clusterSize} messages]\n`;
+    /**
+     * 获取豆包滚动容器选择器
+     * 豆包使用 .flow-scrollbar 作为滚动容器
+     * @returns {string} CSS 选择器
+     */
+    static getScrollContainerSelector() {
+        return '.flow-scrollbar, [class*="scrollbar"], main, body';
+    }
+
+    /**
+     * 获取豆包对话容器选择器
+     * @returns {string} CSS 选择器
+     */
+    static getConversationContainerSelector() {
+        return 'main, [class*="chat-container"], [class*="conversation-container"], body';
+    }
+
+    /**
+     * 获取豆包用户消息选择器列表
+     * 根据搜索结果，豆包消息块选择器:
+     * - .message-block-container-PggqdK
+     * - [data-testid="message-block-container"]
+     * 
+     * 用户消息通常有特定的样式或位置
+     * @returns {Array<string>} CSS 选择器数组
+     */
+    static getUserTurnSelectors() {
+        return [
+            '[data-testid="message-block-container"]',
+            '.message-block-container-PggqdK',
+            '[class*="message-block"]',
+            '[class*="user-message"]',
+            '[class*="assistant-message"]'
+        ];
+    }
+
+    /**
+     * 检测消息元素是否是用户消息
+     * 豆包用户消息和 AI 消息的区分:
+     * - 用户消息: 通常有不同的背景色、靠右对齐、或有特定的 class
+     * - AI 消息: 靠左对齐、有不同的样式
+     * 
+     * 备选策略: 按奇偶顺序判断（因为对话是交替的）
+     * @param {HTMLElement} element 消息元素
+     * @returns {boolean}
+     */
+    static isUserMessage(element) {
+        const classList = element.className || '';
+        
+        if (classList.includes('user') || 
+            classList.includes('User') ||
+            element.dataset.role === 'user' ||
+            element.getAttribute('role') === 'user') {
+            return true;
+        }
+        
+        if (classList.includes('assistant') || 
+            classList.includes('Assistant') ||
+            classList.includes('ai-') ||
+            classList.includes('AI-') ||
+            element.dataset.role === 'assistant') {
+            return false;
+        }
+        
+        const style = element.getAttribute('style') || '';
+        const parent = element.parentElement;
+        const parentStyle = parent ? parent.getAttribute('style') : '';
+        
+        if (style.includes('margin-left: auto') || 
+            style.includes('justify-content: flex-end') ||
+            style.includes('align-self: flex-end') ||
+            parentStyle?.includes('justify-content: flex-end')) {
+            return true;
+        }
+        
+        const allMessages = this.getAllMessages();
+        const index = allMessages.indexOf(element);
+        if (index >= 0) {
+            return index % 2 === 0;
+        }
+        
+        return false;
+    }
+
+    /**
+     * 获取所有消息元素
+     * @returns {Array<HTMLElement>}
+     */
+    static getAllMessages() {
+        const selectors = this.getUserTurnSelectors();
+        const messages = [];
+        for (const selector of selectors) {
+            const elements = document.querySelectorAll(selector);
+            elements.forEach(el => {
+                if (!messages.includes(el)) {
+                    messages.push(el);
+                }
+            });
+        }
+        messages.sort((a, b) => {
+            const rectA = a.getBoundingClientRect();
+            const rectB = b.getBoundingClientRect();
+            return rectA.top - rectB.top;
+        });
+        return messages;
+    }
+
+    /**
+     * 获取豆包目标元素
+     * @param {HTMLElement} messageElement 消息元素
+     * @returns {HTMLElement} 目标元素
+     */
+    static getTargetElement(messageElement) {
+        return messageElement;
+    }
+
+    /**
+     * 获取豆包时间轴容器类名
+     * @returns {string} CSS 类名
+     */
+    static getTimelineBarClass() {
+        return 'doubao-timeline-bar';
+    }
+
+    /**
+     * 获取豆包主题类名
+     * 豆包可能使用 html.dark 或 body.dark 来标记暗色主题
+     * @returns {string|null} CSS 类名或 null
+     */
+    static getThemeClass() {
+        if (document.documentElement.classList.contains('dark')) {
+            return 'dark-theme';
+        }
+        if (document.body.classList.contains('dark')) {
+            return 'dark-theme';
+        }
+        const metaTheme = document.querySelector('meta[name="theme-color"]');
+        if (metaTheme) {
+            const content = metaTheme.getAttribute('content') || '';
+            if (content.includes('#000') || content.includes('#1a1a1a') || content.includes('#121212')) {
+                return 'dark-theme';
             }
+        }
+        return null;
+    }
 
-            this.ui.tooltip.textContent = prefix + tooltipText;
-            this.ui.tooltip.style.opacity = '1';
-            const dotRect = dot.getBoundingClientRect();
-            this.ui.tooltip.style.top = `${dotRect.top + (dotRect.height / 2) - (this.ui.tooltip.offsetHeight / 2)}px`;
-            this.ui.tooltip.style.left = `${dotRect.left - this.ui.tooltip.offsetWidth - 10}px`;
+    /**
+     * 获取豆包滚动偏移量
+     * @returns {number} 像素值
+     */
+    static getScrollOffset() {
+        return -60;
+    }
+
+    /**
+     * 等待豆包关键元素加载
+     * 豆包需要等待消息容器加载
+     * @param {Function} waitForElement 等待元素的函数
+     * @returns {Promise<HTMLElement|null>}
+     */
+    static async waitForCriticalElements(waitForElement) {
+        const selectors = [
+            '[data-testid="message-block-container"]',
+            '.message-block-container-PggqdK',
+            'main',
+            '[class*="chat-container"]'
+        ];
+        
+        for (const selector of selectors) {
+            const element = await waitForElement(selector, 10000);
+            if (element) {
+                return element;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 获取消息内容摘要
+     * @param {HTMLElement} element 消息元素
+     * @returns {string}
+     */
+    static getMessageSummary(element) {
+        const text = element.textContent || '';
+        const cleanText = text.replace(/\s+/g, ' ').trim();
+        return cleanText.substring(0, 100) + (cleanText.length > 100 ? '...' : '');
+    }
+}
+
+/**
+ * 平台检测工具类
+ * 自动检测当前平台并返回对应的适配器
+ */
+class PlatformDetector {
+    /**
+     * 所有支持的平台
+     */
+    static platforms = [GeminiPlatform, DoubaoPlatform];
+
+    /**
+     * 检测当前平台
+     * @returns {typeof Platform|null} 平台适配器类或 null
+     */
+    static detect() {
+        for (const platform of this.platforms) {
+            if (platform.isCurrentPlatform()) {
+                console.log(`✅ 检测到平台: ${platform.name}`);
+                return platform;
+            }
+        }
+        console.log('⚠️ 未检测到支持的平台');
+        return null;
+    }
+
+    /**
+     * 检查当前页面是否是聊天页面
+     * @param {typeof Platform} platform 平台适配器
+     * @returns {boolean}
+     */
+    static isChatPage(platform) {
+        if (!platform) return false;
+        return platform.isChatRoute(location.pathname);
+    }
+}
+
+/**
+ * 时间轴管理器 - 管理时间轴所有功能
+ * 负责 UI 管理、事件处理、状态跟踪、数据持久化
+ */
+class TimelineManager {
+    /**
+     * @param {typeof Platform} platform 平台适配器
+     */
+    constructor(platform) {
+        this.platform = platform;
+        this.conversationId = platform.extractConversationId(location.pathname);
+        this.timelineBar = null;
+        this.tooltip = null;
+        this.clusterMenu = null;
+        this.markers = [];
+        this.stars = this.loadStars();
+        this.observer = null;
+        this.mutationObserver = null;
+        this.isInitialized = false;
+        this.activeMarkerIndex = -1;
+        
+        console.log(`✨ TimelineManager 初始化 - 会话ID: ${this.conversationId}`);
+    }
+
+    /**
+     * 初始化时间轴
+     */
+    async init() {
+        if (this.isInitialized) return;
+
+        try {
+            await this.platform.waitForCriticalElements(this.waitForElement.bind(this));
+            this.injectTimelineUI();
+            this.setupEventListeners();
+            this.setupIntersectionObserver();
+            this.setupMutationObserver();
+            await this.recalculateAndRenderMarkers();
+            this.setupThemeListener();
+            
+            this.isInitialized = true;
+            console.log('✅ TimelineManager 初始化完成');
+        } catch (error) {
+            console.error('❌ TimelineManager 初始化失败:', error);
         }
     }
 
     /**
-     * Hides the tooltip.
+     * 等待元素出现
+     * @param {string} selector CSS 选择器
+     * @param {number} timeout 超时时间（毫秒）
+     * @returns {Promise<HTMLElement|null>}
      */
-    hideTooltip() { this.ui.tooltip.style.opacity = '0'; }
-    
-    /**
-     * Toggles the "starred" state for a given message ID.
-     * @param {string} id The ID of the message to star or unstar.
-     */
-    toggleStar(id) {
-        const markerToStar = this.markerMap.get(id);
-        if (!markerToStar) return;
+    async waitForElement(selector, timeout = 5000) {
+        return new Promise((resolve) => {
+            const startTime = Date.now();
+            
+            const check = () => {
+                const element = document.querySelector(selector);
+                if (element) {
+                    resolve(element);
+                    return;
+                }
+                
+                if (Date.now() - startTime > timeout) {
+                    resolve(null);
+                    return;
+                }
+                
+                setTimeout(check, 100);
+            };
+            
+            check();
+        });
+    }
 
-        if (this.starred.has(id)) {
-            this.starred.delete(id);
-            markerToStar.starred = false;
+    /**
+     * 注入时间轴 UI
+     */
+    injectTimelineUI() {
+        this.removeTimelineUI();
+
+        const timelineBarClass = this.platform.getTimelineBarClass();
+        
+        this.timelineBar = document.createElement('div');
+        this.timelineBar.className = timelineBarClass;
+        this.timelineBar.setAttribute('aria-label', '对话时间轴');
+        this.timelineBar.setAttribute('role', 'navigation');
+
+        this.tooltip = document.createElement('div');
+        this.tooltip.className = 'timeline-tooltip';
+        document.body.appendChild(this.tooltip);
+
+        this.clusterMenu = document.createElement('div');
+        this.clusterMenu.className = 'cluster-menu';
+        this.clusterMenu.style.display = 'none';
+        document.body.appendChild(this.clusterMenu);
+
+        document.body.appendChild(this.timelineBar);
+        
+        console.log('🎨 时间轴 UI 已注入');
+    }
+
+    /**
+     * 移除时间轴 UI
+     */
+    removeTimelineUI() {
+        if (this.timelineBar) {
+            this.timelineBar.remove();
+            this.timelineBar = null;
+        }
+        if (this.tooltip) {
+            this.tooltip.remove();
+            this.tooltip = null;
+        }
+        if (this.clusterMenu) {
+            this.clusterMenu.remove();
+            this.clusterMenu = null;
+        }
+    }
+
+    /**
+     * 设置事件监听器
+     */
+    setupEventListeners() {
+        document.addEventListener('click', (e) => {
+            if (this.clusterMenu && !this.clusterMenu.contains(e.target)) {
+                this.clusterMenu.style.display = 'none';
+            }
+        });
+
+        document.addEventListener('scroll', () => {
+            this.hideTooltip();
+            this.hideClusterMenu();
+        }, true);
+    }
+
+    /**
+     * 设置交叉观察器
+     * 用于自动检测用户正在查看的对话回合
+     */
+    setupIntersectionObserver() {
+        if (this.observer) {
+            this.observer.disconnect();
+        }
+
+        const scrollContainerSelector = this.platform.getScrollContainerSelector();
+        const scrollContainer = document.querySelector(scrollContainerSelector) || window;
+
+        const options = {
+            root: scrollContainer === window ? null : scrollContainer,
+            rootMargin: '-30% 0px -50% 0px',
+            threshold: 0.1
+        };
+
+        this.observer = new IntersectionObserver((entries) => {
+            entries.forEach((entry) => {
+                if (entry.isIntersecting) {
+                    const index = parseInt(entry.target.dataset.markerIndex, 10);
+                    if (!isNaN(index)) {
+                        this.setActiveMarker(index);
+                    }
+                }
+            });
+        }, options);
+    }
+
+    /**
+     * 设置变化观察器
+     * 用于监听 DOM 变化，自动更新时间轴
+     */
+    setupMutationObserver() {
+        if (this.mutationObserver) {
+            this.mutationObserver.disconnect();
+        }
+
+        const containerSelector = this.platform.getConversationContainerSelector();
+        const container = document.querySelector(containerSelector);
+
+        if (!container) return;
+
+        this.mutationObserver = new MutationObserver((mutations) => {
+            let shouldUpdate = false;
+            
+            for (const mutation of mutations) {
+                if (mutation.type === 'childList') {
+                    if (mutation.addedNodes.length > 0 || mutation.removedNodes.length > 0) {
+                        shouldUpdate = true;
+                        break;
+                    }
+                }
+            }
+
+            if (shouldUpdate) {
+                this.debounceUpdateMarkers();
+            }
+        });
+
+        this.mutationObserver.observe(container, {
+            childList: true,
+            subtree: true
+        });
+    }
+
+    /**
+     * 设置主题变化监听器
+     */
+    setupThemeListener() {
+        const themeClass = this.platform.getThemeClass();
+        if (themeClass) {
+            document.documentElement.classList.add(themeClass);
+        }
+
+        const observer = new MutationObserver(() => {
+            const newThemeClass = this.platform.getThemeClass();
+            document.documentElement.classList.remove('dark-theme');
+            if (newThemeClass) {
+                document.documentElement.classList.add(newThemeClass);
+            }
+        });
+
+        observer.observe(document.documentElement, {
+            attributes: true,
+            attributeFilter: ['class']
+        });
+
+        observer.observe(document.body, {
+            attributes: true,
+            attributeFilter: ['class']
+        });
+    }
+
+    /**
+     * 防抖更新标记
+     */
+    debounceUpdateMarkers = (() => {
+        let timeoutId = null;
+        return () => {
+            if (timeoutId) {
+                clearTimeout(timeoutId);
+            }
+            timeoutId = setTimeout(() => {
+                this.recalculateAndRenderMarkers();
+            }, 300);
+        };
+    })();
+
+    /**
+     * 重新计算并渲染标记点
+     */
+    async recalculateAndRenderMarkers() {
+        if (!this.timelineBar) return;
+
+        const userTurnElements = this.getUserTurnElements();
+        
+        if (userTurnElements.length === 0) {
+            console.log('⚠️ 未找到用户消息元素');
+            return;
+        }
+
+        console.log(`📊 找到 ${userTurnElements.length} 个用户消息回合`);
+
+        if (this.observer) {
+            this.observer.disconnect();
+        }
+
+        this.markers = [];
+        this.timelineBar.innerHTML = '';
+
+        const timelineBarRect = this.timelineBar.getBoundingClientRect();
+        const barHeight = timelineBarRect.height;
+        const padding = 20;
+        const availableHeight = barHeight - padding * 2;
+
+        const allElements = this.getAllMessageElements();
+        const userIndices = [];
+        
+        allElements.forEach((el, index) => {
+            if (userTurnElements.includes(el)) {
+                userIndices.push(index);
+            }
+        });
+
+        userTurnElements.forEach((element, userTurnIndex) => {
+            const globalIndex = allElements.indexOf(element);
+            const position = padding + (globalIndex / Math.max(allElements.length - 1, 1)) * availableHeight;
+            
+            const summary = this.platform.getMessageSummary(element);
+            const isStarred = this.stars.has(`${this.conversationId}-${userTurnIndex}`);
+            
+            element.dataset.markerIndex = userTurnIndex;
+
+            if (this.observer) {
+                this.observer.observe(element);
+            }
+
+            this.markers.push({
+                index: userTurnIndex,
+                globalIndex: globalIndex,
+                element: element,
+                position: position,
+                summary: summary,
+                isStarred: isStarred
+            });
+        });
+
+        this.renderMarkers();
+    }
+
+    /**
+     * 获取所有用户消息回合元素
+     * @returns {Array<HTMLElement>}
+     */
+    getUserTurnElements() {
+        const selectors = this.platform.getUserTurnSelectors();
+        const allMessages = [];
+
+        for (const selector of selectors) {
+            const elements = document.querySelectorAll(selector);
+            elements.forEach(el => {
+                if (!allMessages.includes(el)) {
+                    allMessages.push(el);
+                }
+            });
+        }
+
+        allMessages.sort((a, b) => {
+            const rectA = a.getBoundingClientRect();
+            const rectB = b.getBoundingClientRect();
+            return rectA.top - rectB.top;
+        });
+
+        return allMessages.filter(el => this.platform.isUserMessage(el));
+    }
+
+    /**
+     * 获取所有消息元素
+     * @returns {Array<HTMLElement>}
+     */
+    getAllMessageElements() {
+        const selectors = this.platform.getUserTurnSelectors();
+        const allMessages = [];
+
+        for (const selector of selectors) {
+            const elements = document.querySelectorAll(selector);
+            elements.forEach(el => {
+                if (!allMessages.includes(el)) {
+                    allMessages.push(el);
+                }
+            });
+        }
+
+        allMessages.sort((a, b) => {
+            const rectA = a.getBoundingClientRect();
+            const rectB = b.getBoundingClientRect();
+            return rectA.top - rectB.top;
+        });
+
+        return allMessages;
+    }
+
+    /**
+     * 渲染标记点
+     * 实现密集消息聚合逻辑
+     */
+    renderMarkers() {
+        if (!this.timelineBar || this.markers.length === 0) return;
+
+        this.timelineBar.innerHTML = '';
+
+        const minDistance = 15;
+        const clusters = [];
+        let currentCluster = null;
+
+        this.markers.forEach((marker, index) => {
+            if (!currentCluster) {
+                currentCluster = {
+                    markers: [marker],
+                    startPosition: marker.position,
+                    endPosition: marker.position
+                };
+                clusters.push(currentCluster);
+            } else {
+                const lastMarker = currentCluster.markers[currentCluster.markers.length - 1];
+                const distance = marker.position - lastMarker.position;
+
+                if (distance < minDistance && currentCluster.markers.length < 5) {
+                    currentCluster.markers.push(marker);
+                    currentCluster.endPosition = marker.position;
+                } else {
+                    currentCluster = {
+                        markers: [marker],
+                        startPosition: marker.position,
+                        endPosition: marker.position
+                    };
+                    clusters.push(currentCluster);
+                }
+            }
+        });
+
+        clusters.forEach((cluster, clusterIndex) => {
+            if (cluster.markers.length === 1) {
+                this.createSingleMarker(cluster.markers[0]);
+            } else {
+                this.createClusterMarker(cluster, clusterIndex);
+            }
+        });
+    }
+
+    /**
+     * 创建单个标记点
+     * @param {Object} marker 标记数据
+     */
+    createSingleMarker(marker) {
+        const dot = document.createElement('button');
+        dot.className = 'timeline-dot';
+        dot.style.top = `${marker.position}px`;
+        dot.dataset.markerIndex = marker.index;
+        dot.setAttribute('aria-label', `跳转到第 ${marker.index + 1} 条消息`);
+        dot.setAttribute('title', marker.summary);
+
+        if (marker.isStarred) {
+            dot.classList.add('starred');
+        }
+
+        if (marker.index === this.activeMarkerIndex) {
+            dot.classList.add('active');
+        }
+
+        this.setupMarkerEvents(dot, marker);
+        this.timelineBar.appendChild(dot);
+    }
+
+    /**
+     * 创建聚合标记点
+     * @param {Object} cluster 聚合数据
+     * @param {number} clusterIndex 聚合索引
+     */
+    createClusterMarker(cluster, clusterIndex) {
+        const centerPosition = (cluster.startPosition + cluster.endPosition) / 2;
+        
+        const dot = document.createElement('button');
+        dot.className = 'timeline-dot clustered';
+        dot.style.top = `${centerPosition}px`;
+        dot.dataset.clusterIndex = clusterIndex;
+        dot.setAttribute('aria-label', `${cluster.markers.length} 条消息聚合`);
+
+        const hasStarred = cluster.markers.some(m => m.isStarred);
+        if (hasStarred) {
+            dot.classList.add('starred');
+        }
+
+        dot.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            this.showClusterMenu(cluster, e.clientX, e.clientY);
+        });
+
+        dot.addEventListener('mouseenter', (e) => {
+            const summary = cluster.markers.map((m, i) => 
+                `${i + 1}. ${m.summary}`
+            ).join('\n');
+            this.showTooltip(e.clientX, e.clientY, `${cluster.markers.length} 条消息聚合:\n${summary}`);
+        });
+
+        dot.addEventListener('mouseleave', () => {
+            this.hideTooltip();
+        });
+
+        this.timelineBar.appendChild(dot);
+    }
+
+    /**
+     * 设置标记点事件
+     * @param {HTMLElement} dot 标记点元素
+     * @param {Object} marker 标记数据
+     */
+    setupMarkerEvents(dot, marker) {
+        let pressTimer = null;
+        let isLongPress = false;
+
+        const startPress = (e) => {
+            isLongPress = false;
+            pressTimer = setTimeout(() => {
+                isLongPress = true;
+                this.toggleStar(marker.index);
+            }, 500);
+        };
+
+        const endPress = (e) => {
+            if (pressTimer) {
+                clearTimeout(pressTimer);
+                pressTimer = null;
+            }
+            if (!isLongPress) {
+                this.jumpToMarker(marker.index);
+            }
+        };
+
+        dot.addEventListener('mousedown', startPress);
+        dot.addEventListener('mouseup', endPress);
+        dot.addEventListener('mouseleave', () => {
+            if (pressTimer) {
+                clearTimeout(pressTimer);
+                pressTimer = null;
+            }
+        });
+
+        dot.addEventListener('touchstart', startPress);
+        dot.addEventListener('touchend', endPress);
+
+        dot.addEventListener('mouseenter', (e) => {
+            this.showTooltip(e.clientX, e.clientY, marker.summary);
+        });
+
+        dot.addEventListener('mouseleave', () => {
+            this.hideTooltip();
+        });
+    }
+
+    /**
+     * 跳转到指定标记
+     * @param {number} index 标记索引
+     */
+    jumpToMarker(index) {
+        const marker = this.markers[index];
+        if (!marker) return;
+
+        const targetElement = this.platform.getTargetElement(marker.element);
+        const scrollOffset = this.platform.getScrollOffset();
+
+        const scrollContainerSelector = this.platform.getScrollContainerSelector();
+        const scrollContainer = document.querySelector(scrollContainerSelector);
+
+        if (scrollContainer) {
+            const rect = targetElement.getBoundingClientRect();
+            const containerRect = scrollContainer.getBoundingClientRect();
+            const scrollTop = scrollContainer.scrollTop + (rect.top - containerRect.top) + scrollOffset;
+            
+            scrollContainer.scrollTo({
+                top: scrollTop,
+                behavior: 'smooth'
+            });
         } else {
-            this.starred.add(id);
-            markerToStar.starred = true;
+            const rect = targetElement.getBoundingClientRect();
+            const scrollTop = window.scrollY + rect.top + scrollOffset;
+            
+            window.scrollTo({
+                top: scrollTop,
+                behavior: 'smooth'
+            });
         }
-        this.saveStars();
-        this.updateAllMarkersUI();
+
+        this.setActiveMarker(index);
     }
 
     /**
-     * Loads starred message IDs from localStorage for the current conversation.
+     * 设置当前活动标记
+     * @param {number} index 标记索引
      */
-    loadStars() { try { const saved = localStorage.getItem(`geminiTimelineStars:${this.conversationId}`); if (saved) { this.starred = new Set(JSON.parse(saved)); } } catch (e) { this.starred = new Set(); } }
-    
+    setActiveMarker(index) {
+        if (this.activeMarkerIndex === index) return;
+        
+        this.activeMarkerIndex = index;
+        
+        const dots = this.timelineBar.querySelectorAll('.timeline-dot:not(.clustered)');
+        dots.forEach((dot) => {
+            const dotIndex = parseInt(dot.dataset.markerIndex, 10);
+            dot.classList.toggle('active', dotIndex === index);
+        });
+    }
+
     /**
-     * Saves the current set of starred message IDs to localStorage.
+     * 切换收藏状态
+     * @param {number} index 标记索引
      */
-    saveStars() { try { localStorage.setItem(`geminiTimelineStars:${this.conversationId}`, JSON.stringify(Array.from(this.starred))); } catch (e) { console.error("❌ Failed to save stars:", e); } }
-    
+    toggleStar(index) {
+        const key = `${this.conversationId}-${index}`;
+        
+        if (this.stars.has(key)) {
+            this.stars.delete(key);
+            console.log(`⭐ 取消收藏: 消息 ${index + 1}`);
+        } else {
+            this.stars.add(key);
+            console.log(`⭐ 添加收藏: 消息 ${index + 1}`);
+        }
+
+        this.saveStars();
+        
+        if (this.markers[index]) {
+            this.markers[index].isStarred = this.stars.has(key);
+        }
+        
+        this.renderMarkers();
+    }
+
     /**
-     * Cleans up all UI elements, event listeners, and observers created by this instance.
+     * 加载收藏数据
+     * @returns {Set<string>}
+     */
+    loadStars() {
+        try {
+            const saved = localStorage.getItem('gemini-timeline-stars');
+            if (saved) {
+                return new Set(JSON.parse(saved));
+            }
+        } catch (e) {
+            console.warn('⚠️ 加载收藏数据失败:', e);
+        }
+        return new Set();
+    }
+
+    /**
+     * 保存收藏数据
+     */
+    saveStars() {
+        try {
+            localStorage.setItem('gemini-timeline-stars', JSON.stringify([...this.stars]));
+        } catch (e) {
+            console.warn('⚠️ 保存收藏数据失败:', e);
+        }
+    }
+
+    /**
+     * 显示工具提示
+     * @param {number} x X 坐标
+     * @param {number} y Y 坐标
+     * @param {string} text 提示文本
+     */
+    showTooltip(x, y, text) {
+        if (!this.tooltip) return;
+
+        this.tooltip.textContent = text;
+        this.tooltip.style.display = 'block';
+        this.tooltip.style.opacity = '1';
+        this.tooltip.style.transform = 'scale(1)';
+
+        const tooltipRect = this.tooltip.getBoundingClientRect();
+        const margin = 10;
+        
+        let left = x + margin;
+        let top = y - tooltipRect.height / 2;
+
+        if (left + tooltipRect.width > window.innerWidth) {
+            left = x - tooltipRect.width - margin;
+        }
+        if (top < 0) {
+            top = margin;
+        }
+        if (top + tooltipRect.height > window.innerHeight) {
+            top = window.innerHeight - tooltipRect.height - margin;
+        }
+
+        this.tooltip.style.left = `${left}px`;
+        this.tooltip.style.top = `${top}px`;
+    }
+
+    /**
+     * 隐藏工具提示
+     */
+    hideTooltip() {
+        if (this.tooltip) {
+            this.tooltip.style.opacity = '0';
+            this.tooltip.style.transform = 'scale(0.9)';
+        }
+    }
+
+    /**
+     * 显示聚合菜单
+     * @param {Object} cluster 聚合数据
+     * @param {number} x X 坐标
+     * @param {number} y Y 坐标
+     */
+    showClusterMenu(cluster, x, y) {
+        if (!this.clusterMenu) return;
+
+        this.clusterMenu.innerHTML = '';
+        this.clusterMenu.style.display = 'flex';
+
+        cluster.markers.forEach((marker, index) => {
+            const item = document.createElement('button');
+            item.className = 'cluster-menu-item';
+            item.textContent = marker.summary;
+            item.dataset.markerIndex = marker.index;
+
+            if (marker.isStarred) {
+                item.classList.add('starred');
+            }
+
+            item.addEventListener('click', (e) => {
+                e.stopPropagation();
+                this.jumpToMarker(marker.index);
+                this.hideClusterMenu();
+            });
+
+            this.clusterMenu.appendChild(item);
+        });
+
+        const menuRect = this.clusterMenu.getBoundingClientRect();
+        const margin = 10;
+        
+        let left = x + margin;
+        let top = y;
+
+        if (left + menuRect.width > window.innerWidth) {
+            left = x - menuRect.width - margin;
+        }
+        if (top < 0) {
+            top = margin;
+        }
+        if (top + menuRect.height > window.innerHeight) {
+            top = window.innerHeight - menuRect.height - margin;
+        }
+
+        this.clusterMenu.style.left = `${left}px`;
+        this.clusterMenu.style.top = `${top}px`;
+    }
+
+    /**
+     * 隐藏聚合菜单
+     */
+    hideClusterMenu() {
+        if (this.clusterMenu) {
+            this.clusterMenu.style.display = 'none';
+        }
+    }
+
+    /**
+     * 销毁时间轴管理器
      */
     destroy() {
-        console.log("🔥 Timeline: Destroying instance.");
-        this.stopPolling();
-        this.intersectionObserver?.disconnect();
-        this.ui.timelineBar?.remove();
-        this.ui.tooltip?.remove();
-        window.removeEventListener('resize', this.debouncedRecalculate);
-        this.closeClusterMenu();
-    }
-}
+        console.log('🔥 TimelineManager 销毁中...');
 
-// --- Guardian Process ---
-
-/** @type {TimelineManager|null} The global instance of the timeline manager. */
-let timelineManagerInstance = null;
-/** @type {string} The last known URL path to detect navigation changes. */
-let currentPathForGuardian = location.pathname;
-
-// ====================================================================================
-// --- MODIFICATION START: 增强 isChatRoute 以适应多种 URL 格式 ---
-// ====================================================================================
-/**
- * Checks if the current URL path is a Gemini chat page.
- * @param {string} [pathname=location.pathname] The pathname to check.
- * @returns {boolean} True if the path is a chat route, false otherwise.
- */
-function isChatRoute(pathname = location.pathname) { 
-    // 这个正则表达式现在可以匹配:
-    // 1. /app/...
-    // 2. /u/0/app/...
-    // 3. /gem/... (新增)
-    // 4. /u/0/gem/... (新增)
-    return pathname.match(/^\/u\/\d+\/(app|gem)/) || pathname.startsWith('/app') || pathname.startsWith('/gem');
-}
-// ====================================================================================
-// --- MODIFICATION END ---
-// ====================================================================================
-
-/**
- * Initializes a new timeline instance. If one already exists, it's destroyed first.
- * This ensures a clean state on re-initialization.
- */
-function initializeTimeline() {
-    if (timelineManagerInstance) {
-        timelineManagerInstance.destroy();
-        timelineManagerInstance = null;
-    }
-    document.querySelector('.gemini-timeline-bar')?.remove();
-    document.querySelector('.timeline-tooltip')?.remove();
-    
-    window.timelineManagerInstance = new TimelineManager();
-    window.timelineManagerInstance.init().catch(err => console.error("❌ Timeline initialization failed:", err));
-}
-
-/**
- * The main "guardian" process that runs periodically.
- * It checks if the user is on a chat page and manages the lifecycle of the
- * timeline manager instance, creating or destroying it as needed based on the URL.
- */
-function guardianProcess() {
-    const onChatPage = isChatRoute(location.pathname);
-    const instanceExists = window.timelineManagerInstance != null;
-    const pathChanged = location.pathname !== currentPathForGuardian;
-
-    if (onChatPage) {
-        if (!instanceExists || pathChanged) {
-            console.log("🔄 Guardian: Detected a new or missing chat context. Initializing timeline.");
-            initializeTimeline();
+        if (this.observer) {
+            this.observer.disconnect();
+            this.observer = null;
         }
-    } else {
-        if (instanceExists) {
-            console.log("👋 Guardian: Navigated away from chat routes. Destroying timeline.");
-            window.timelineManagerInstance.destroy();
-            window.timelineManagerInstance = null;
+
+        if (this.mutationObserver) {
+            this.mutationObserver.disconnect();
+            this.mutationObserver = null;
+        }
+
+        this.removeTimelineUI();
+        this.markers = [];
+        this.isInitialized = false;
+
+        console.log('✅ TimelineManager 已销毁');
+    }
+
+    /**
+     * 刷新会话
+     * 当会话切换时调用
+     */
+    async refresh() {
+        const newConversationId = this.platform.extractConversationId(location.pathname);
+        
+        if (newConversationId !== this.conversationId) {
+            console.log(`🔄 会话切换: ${this.conversationId} -> ${newConversationId}`);
+            this.conversationId = newConversationId;
+            this.activeMarkerIndex = -1;
+            this.stars = this.loadStars();
+            this.setupIntersectionObserver();
+            await this.recalculateAndRenderMarkers();
         }
     }
-    
-    currentPathForGuardian = location.pathname;
 }
 
-console.log("🛡️ Timeline Guardian: Starting state synchronization loop.");
-setInterval(guardianProcess, 1500);
+/**
+ * 守护进程
+ * 通过 setInterval 周期性运行
+ * 负责页面检测、生命周期管理
+ */
+class GuardianProcess {
+    constructor() {
+        this.currentPlatform = null;
+        this.currentManager = null;
+        this.intervalId = null;
+        this.lastPathname = location.pathname;
+        this.lastConversationId = null;
+        
+        console.log('🛡️ GuardianProcess 初始化');
+    }
+
+    /**
+     * 启动守护进程
+     */
+    start() {
+        if (this.intervalId) {
+            console.log('⚠️ GuardianProcess 已在运行');
+            return;
+        }
+
+        this.checkAndUpdate();
+        
+        this.intervalId = setInterval(() => {
+            this.checkAndUpdate();
+        }, 500);
+
+        this.setupRouteListener();
+        
+        console.log('✅ GuardianProcess 已启动');
+    }
+
+    /**
+     * 停止守护进程
+     */
+    stop() {
+        if (this.intervalId) {
+            clearInterval(this.intervalId);
+            this.intervalId = null;
+        }
+
+        if (this.currentManager) {
+            this.currentManager.destroy();
+            this.currentManager = null;
+        }
+
+        this.currentPlatform = null;
+        console.log('🛑 GuardianProcess 已停止');
+    }
+
+    /**
+     * 检查并更新状态
+     */
+    checkAndUpdate() {
+        try {
+            const platform = PlatformDetector.detect();
+            
+            if (!platform) {
+                if (this.currentManager) {
+                    this.currentManager.destroy();
+                    this.currentManager = null;
+                    this.currentPlatform = null;
+                }
+                return;
+            }
+
+            const isChatPage = PlatformDetector.isChatPage(platform);
+            
+            if (!isChatPage) {
+                if (this.currentManager) {
+                    this.currentManager.destroy();
+                    this.currentManager = null;
+                    this.currentPlatform = null;
+                }
+                return;
+            }
+
+            if (platform !== this.currentPlatform) {
+                if (this.currentManager) {
+                    this.currentManager.destroy();
+                }
+                
+                this.currentPlatform = platform;
+                this.currentManager = new TimelineManager(platform);
+                this.currentManager.init();
+                this.lastConversationId = platform.extractConversationId(location.pathname);
+                return;
+            }
+
+            if (this.currentManager) {
+                const currentConversationId = platform.extractConversationId(location.pathname);
+                
+                if (currentConversationId !== this.lastConversationId) {
+                    console.log(`🔄 检测到会话变化: ${this.lastConversationId} -> ${currentConversationId}`);
+                    this.lastConversationId = currentConversationId;
+                    this.currentManager.refresh();
+                }
+            }
+
+        } catch (error) {
+            console.error('❌ GuardianProcess 检查出错:', error);
+        }
+    }
+
+    /**
+     * 设置路由监听器
+     * 兼容单页应用（SPA）的导航模式
+     */
+    setupRouteListener() {
+        const originalPushState = history.pushState;
+        const originalReplaceState = history.replaceState;
+
+        const handleRouteChange = () => {
+            const currentPathname = location.pathname;
+            
+            if (currentPathname !== this.lastPathname) {
+                console.log(`🔄 路由变化: ${this.lastPathname} -> ${currentPathname}`);
+                this.lastPathname = currentPathname;
+                this.checkAndUpdate();
+            }
+        };
+
+        history.pushState = function(...args) {
+            const result = originalPushState.apply(this, args);
+            handleRouteChange();
+            return result;
+        };
+
+        history.replaceState = function(...args) {
+            const result = originalReplaceState.apply(this, args);
+            handleRouteChange();
+            return result;
+        };
+
+        window.addEventListener('popstate', () => {
+            console.log('🔄 popstate 事件触发');
+            handleRouteChange();
+        });
+
+        const documentObserver = new MutationObserver(() => {
+            if (location.pathname !== this.lastPathname) {
+                handleRouteChange();
+            }
+        });
+
+        documentObserver.observe(document.documentElement, {
+            childList: true,
+            subtree: true,
+            attributes: true,
+            attributeFilter: ['href']
+        });
+    }
+}
+
+/**
+ * 主入口
+ * 启动守护进程
+ */
+(function main() {
+    console.log('🚀 启动 Gemini Timeline Extension');
+    
+    const guardian = new GuardianProcess();
+    guardian.start();
+
+    window.addEventListener('beforeunload', () => {
+        guardian.stop();
+    });
+})();
