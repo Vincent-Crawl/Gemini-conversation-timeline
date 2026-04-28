@@ -4,178 +4,93 @@ console.log("📍 Current URL:", location.href);
 console.log("📂 Pathname:", location.pathname);
 
 /**
- * 存储管理器 - 健壮的存储管理
- * 支持 localStorage 回退到内存存储
- * 解决无痕模式、存储禁用、内部错误等场景
+ * 全局错误处理器
+ * 捕获浏览器内部错误，避免中断扩展运行
+ * 使用最外层的包裹确保所有错误都被捕获
+ */
+(function setupGlobalErrorHandlers() {
+    const originalConsoleError = console.error;
+    console.error = function(...args) {
+        try {
+            const errorStr = args.join(' ');
+            if (errorStr.includes('storage') || 
+                errorStr.includes('Internal error') ||
+                errorStr.includes('calculating storage usage')) {
+                console.warn('⚠️ 已捕获并抑制错误:', args[0]?.message || errorStr);
+                return;
+            }
+        } catch (e) {}
+        return originalConsoleError.apply(console, args);
+    };
+
+    window.addEventListener('unhandledrejection', (event) => {
+        try {
+            const reason = event.reason;
+            const errorMsg = reason?.message || String(reason) || '';
+            
+            if (errorMsg.includes('storage') || 
+                errorMsg.includes('Internal error') ||
+                errorMsg.includes('calculating storage usage')) {
+                console.warn('⚠️ 已捕获并抑制 Promise 拒绝:', errorMsg);
+                event.preventDefault();
+                event.stopPropagation();
+                event.stopImmediatePropagation();
+                return;
+            }
+            
+            console.warn('⚠️ 捕获到未处理的 Promise 拒绝:', errorMsg);
+            event.preventDefault();
+        } catch (e) {
+            console.warn('⚠️ 处理 unhandledrejection 时出错:', e);
+        }
+    }, true);
+
+    window.addEventListener('error', (event) => {
+        try {
+            const errorMsg = event.message || '';
+            
+            if (errorMsg.includes('storage') || 
+                errorMsg.includes('Internal error') ||
+                errorMsg.includes('calculating storage usage')) {
+                console.warn('⚠️ 已捕获并抑制错误:', errorMsg);
+                event.preventDefault();
+                event.stopPropagation();
+                event.stopImmediatePropagation();
+                return;
+            }
+            
+            console.warn('⚠️ 捕获到全局错误:', errorMsg);
+        } catch (e) {
+            console.warn('⚠️ 处理 error 事件时出错:', e);
+        }
+    }, true);
+
+    console.log('✅ 全局错误处理器已设置');
+})();
+
+/**
+ * 存储管理器 - 纯内存存储
+ * 完全避免使用 localStorage/sessionStorage
+ * 解决浏览器存储配额计算的内部错误
+ * 
+ * 注意：页面刷新后收藏数据会丢失
+ * 但扩展功能仍然可用
  */
 class StorageManager {
-    static STORAGE_KEY = 'gemini-timeline-stars';
+    static _memoryStorage = new Set();
     
-    static _memoryFallback = null;
-    
-    static _isLocalStorageAvailable = null;
-    
-    static _isSessionStorageAvailable = null;
+    static _initialized = false;
     
     /**
-     * 安全检测存储可用性
-     * @param {Storage} storage localStorage 或 sessionStorage
-     * @returns {boolean}
+     * 初始化存储管理器
      */
-    static _isStorageAvailable(storage) {
-        try {
-            if (!storage) return false;
-            
-            const testKey = '__storage_test_' + Date.now() + '__';
-            storage.setItem(testKey, '1');
-            const value = storage.getItem(testKey);
-            storage.removeItem(testKey);
-            
-            return value === '1';
-        } catch (e) {
-            console.warn('⚠️ 存储检测失败:', e.message);
-            return false;
-        }
-    }
-    
-    /**
-     * 检测 localStorage 是否可用
-     * @returns {boolean}
-     */
-    static isLocalStorageAvailable() {
-        if (this._isLocalStorageAvailable !== null) {
-            return this._isLocalStorageAvailable;
-        }
+    static init() {
+        if (this._initialized) return;
         
-        try {
-            this._isLocalStorageAvailable = this._isStorageAvailable(localStorage);
-            if (this._isLocalStorageAvailable) {
-                console.log('✅ localStorage 可用');
-            } else {
-                console.warn('⚠️ localStorage 不可用');
-            }
-        } catch (e) {
-            console.warn('⚠️ localStorage 检测异常，将使用内存存储:', e.message);
-            this._isLocalStorageAvailable = false;
-        }
+        this._memoryStorage = new Set();
+        this._initialized = true;
         
-        return this._isLocalStorageAvailable;
-    }
-    
-    /**
-     * 检测 sessionStorage 是否可用
-     * @returns {boolean}
-     */
-    static isSessionStorageAvailable() {
-        if (this._isSessionStorageAvailable !== null) {
-            return this._isSessionStorageAvailable;
-        }
-        
-        try {
-            this._isSessionStorageAvailable = this._isStorageAvailable(sessionStorage);
-        } catch (e) {
-            console.warn('⚠️ sessionStorage 检测异常:', e.message);
-            this._isSessionStorageAvailable = false;
-        }
-        
-        return this._isSessionStorageAvailable;
-    }
-    
-    /**
-     * 初始化内存回退存储
-     */
-    static initMemoryFallback() {
-        if (!this._memoryFallback) {
-            this._memoryFallback = new Set();
-            
-            if (this.isSessionStorageAvailable()) {
-                try {
-                    const sessionData = sessionStorage.getItem(this.STORAGE_KEY);
-                    if (sessionData) {
-                        const parsed = JSON.parse(sessionData);
-                        if (Array.isArray(parsed)) {
-                            this._memoryFallback = new Set(parsed);
-                            console.log('✅ 从 sessionStorage 恢复数据');
-                        }
-                    }
-                } catch (e) {
-                    console.warn('⚠️ 从 sessionStorage 读取失败:', e.message);
-                }
-            }
-        }
-    }
-    
-    /**
-     * 安全地从 localStorage 获取数据
-     * @returns {Set<string>|null}
-     */
-    static _safeGetFromLocalStorage() {
-        try {
-            if (!this.isLocalStorageAvailable()) {
-                return null;
-            }
-            
-            const saved = localStorage.getItem(this.STORAGE_KEY);
-            if (!saved) {
-                return null;
-            }
-            
-            try {
-                const parsed = JSON.parse(saved);
-                if (Array.isArray(parsed)) {
-                    return new Set(parsed);
-                }
-            } catch (e) {
-                console.warn('⚠️ 收藏数据解析失败，将重置:', e.message);
-                try {
-                    localStorage.removeItem(this.STORAGE_KEY);
-                } catch {}
-            }
-        } catch (e) {
-            console.warn('⚠️ 从 localStorage 读取失败:', e.message);
-            this._isLocalStorageAvailable = false;
-        }
-        
-        return null;
-    }
-    
-    /**
-     * 安全地保存数据到 localStorage
-     * @param {Array<string>} data
-     * @returns {boolean}
-     */
-    static _safeSaveToLocalStorage(data) {
-        try {
-            if (!this.isLocalStorageAvailable()) {
-                return false;
-            }
-            
-            const jsonString = JSON.stringify(data);
-            localStorage.setItem(this.STORAGE_KEY, jsonString);
-            return true;
-        } catch (e) {
-            console.warn('⚠️ 保存到 localStorage 失败:', e.message);
-            this._isLocalStorageAvailable = false;
-            return false;
-        }
-    }
-    
-    /**
-     * 安全地保存数据到 sessionStorage
-     * @param {Array<string>} data
-     */
-    static _safeSaveToSessionStorage(data) {
-        if (!this.isSessionStorageAvailable()) {
-            return;
-        }
-        
-        try {
-            const jsonString = JSON.stringify(data);
-            sessionStorage.setItem(this.STORAGE_KEY, jsonString);
-        } catch (e) {
-            console.warn('⚠️ 保存到 sessionStorage 失败:', e.message);
-            this._isSessionStorageAvailable = false;
-        }
+        console.log('💾 使用纯内存存储（页面刷新后数据会丢失）');
     }
     
     /**
@@ -183,13 +98,13 @@ class StorageManager {
      * @returns {Set<string>}
      */
     static load() {
-        const localStorageData = this._safeGetFromLocalStorage();
-        if (localStorageData !== null) {
-            return localStorageData;
+        try {
+            this.init();
+            return new Set(this._memoryStorage);
+        } catch (e) {
+            console.warn('⚠️ 加载收藏数据失败:', e.message);
+            return new Set();
         }
-        
-        this.initMemoryFallback();
-        return new Set(this._memoryFallback);
     }
     
     /**
@@ -197,17 +112,16 @@ class StorageManager {
      * @param {Set<string>} stars 收藏集合
      */
     static save(stars) {
-        const data = stars instanceof Set ? [...stars] : Array.isArray(stars) ? stars : [];
-        
-        const savedToLocal = this._safeSaveToLocalStorage(data);
-        if (savedToLocal) {
-            return;
+        try {
+            this.init();
+            
+            const data = stars instanceof Set ? stars : new Set();
+            this._memoryStorage = new Set(data);
+            
+            console.log(`💾 已保存 ${data.size} 个收藏项到内存`);
+        } catch (e) {
+            console.warn('⚠️ 保存收藏数据失败:', e.message);
         }
-        
-        console.log('💾 使用内存存储');
-        this.initMemoryFallback();
-        this._memoryFallback = new Set(data);
-        this._safeSaveToSessionStorage(data);
     }
     
     /**
@@ -215,23 +129,11 @@ class StorageManager {
      */
     static clear() {
         try {
-            if (this.isLocalStorageAvailable()) {
-                localStorage.removeItem(this.STORAGE_KEY);
-            }
+            this._memoryStorage = new Set();
+            console.log('🗑️ 内存存储已清除');
         } catch (e) {
-            console.warn('⚠️ 清除 localStorage 失败:', e.message);
+            console.warn('⚠️ 清除存储失败:', e.message);
         }
-        
-        try {
-            if (this.isSessionStorageAvailable()) {
-                sessionStorage.removeItem(this.STORAGE_KEY);
-            }
-        } catch (e) {
-            console.warn('⚠️ 清除 sessionStorage 失败:', e.message);
-        }
-        
-        this._memoryFallback = new Set();
-        console.log('🗑️ 所有存储已清除');
     }
 }
 
@@ -981,71 +883,95 @@ class TimelineManager {
                 clearTimeout(timeoutId);
             }
             timeoutId = setTimeout(() => {
-                this.recalculateAndRenderMarkers();
+                this._safeRecalculate();
             }, 300);
         };
     })();
+    
+    /**
+     * 安全地重新计算标记
+     */
+    _safeRecalculate() {
+        try {
+            this.recalculateAndRenderMarkers();
+        } catch (error) {
+            console.warn('⚠️ 重新计算标记失败:', error.message);
+        }
+    }
 
     /**
      * 重新计算并渲染标记点
      */
-    async recalculateAndRenderMarkers() {
+    recalculateAndRenderMarkers() {
         if (!this.timelineBar) return;
 
-        const userTurnElements = this.getUserTurnElements();
-        
-        if (userTurnElements.length === 0) {
-            console.log('⚠️ 未找到用户消息元素');
-            return;
-        }
-
-        console.log(`📊 找到 ${userTurnElements.length} 个用户消息回合`);
-
-        if (this.observer) {
-            this.observer.disconnect();
-        }
-
-        this.markers = [];
-        this.timelineBar.innerHTML = '';
-
-        const timelineBarRect = this.timelineBar.getBoundingClientRect();
-        const barHeight = timelineBarRect.height;
-        const padding = 20;
-        const availableHeight = barHeight - padding * 2;
-
-        const allElements = this.getAllMessageElements();
-        const userIndices = [];
-        
-        allElements.forEach((el, index) => {
-            if (userTurnElements.includes(el)) {
-                userIndices.push(index);
+        try {
+            const userTurnElements = this.getUserTurnElements();
+            
+            if (userTurnElements.length === 0) {
+                console.log('⚠️ 未找到用户消息元素');
+                return;
             }
-        });
 
-        userTurnElements.forEach((element, userTurnIndex) => {
-            const globalIndex = allElements.indexOf(element);
-            const position = padding + (globalIndex / Math.max(allElements.length - 1, 1)) * availableHeight;
-            
-            const summary = this.platform.getMessageSummary(element);
-            const isStarred = this.stars.has(`${this.conversationId}-${userTurnIndex}`);
-            
-            element.dataset.markerIndex = userTurnIndex;
+            console.log(`📊 找到 ${userTurnElements.length} 个用户消息回合`);
 
             if (this.observer) {
-                this.observer.observe(element);
+                this.observer.disconnect();
             }
 
-            this.markers.push({
-                index: userTurnIndex,
-                globalIndex: globalIndex,
-                element: element,
-                position: position,
-                summary: summary,
-                isStarred: isStarred
-            });
-        });
+            this.markers = [];
+            this.timelineBar.innerHTML = '';
 
-        this.renderMarkers();
+            let barHeight = 500;
+            try {
+                const timelineBarRect = this.timelineBar.getBoundingClientRect();
+                barHeight = Math.max(timelineBarRect.height, 100);
+            } catch (e) {
+                console.warn('⚠️ 获取时间轴尺寸失败:', e.message);
+            }
+            
+            const padding = 20;
+            const availableHeight = Math.max(barHeight - padding * 2, 100);
+
+            const allElements = this.getAllMessageElements();
+            
+            userTurnElements.forEach((element, userTurnIndex) => {
+                const globalIndex = allElements.indexOf(element);
+                const position = padding + (globalIndex / Math.max(allElements.length - 1, 1)) * availableHeight;
+                
+                let summary = '';
+                try {
+                    summary = this.platform.getMessageSummary(element);
+                } catch (e) {
+                    summary = `消息 ${userTurnIndex + 1}`;
+                }
+                
+                const isStarred = this.stars.has(`${this.conversationId}-${userTurnIndex}`);
+                
+                element.dataset.markerIndex = userTurnIndex;
+
+                if (this.observer) {
+                    try {
+                        this.observer.observe(element);
+                    } catch (e) {
+                        console.warn('⚠️ 观察元素失败:', e.message);
+                    }
+                }
+
+                this.markers.push({
+                    index: userTurnIndex,
+                    globalIndex: globalIndex,
+                    element: element,
+                    position: position,
+                    summary: summary,
+                    isStarred: isStarred
+                });
+            });
+
+            this.renderMarkers();
+        } catch (error) {
+            console.error('❌ recalculateAndRenderMarkers 失败:', error);
+        }
     }
 
     /**
@@ -1057,21 +983,44 @@ class TimelineManager {
         const allMessages = [];
 
         for (const selector of selectors) {
-            const elements = document.querySelectorAll(selector);
-            elements.forEach(el => {
-                if (!allMessages.includes(el)) {
-                    allMessages.push(el);
-                }
-            });
+            try {
+                const elements = document.querySelectorAll(selector);
+                elements.forEach(el => {
+                    if (!allMessages.includes(el)) {
+                        allMessages.push(el);
+                    }
+                });
+            } catch (e) {
+                console.warn('⚠️ 查询元素失败:', selector, e.message);
+            }
         }
 
-        allMessages.sort((a, b) => {
-            const rectA = a.getBoundingClientRect();
-            const rectB = b.getBoundingClientRect();
-            return rectA.top - rectB.top;
-        });
+        try {
+            allMessages.sort((a, b) => {
+                try {
+                    const rectA = a.getBoundingClientRect();
+                    const rectB = b.getBoundingClientRect();
+                    return rectA.top - rectB.top;
+                } catch (e) {
+                    return 0;
+                }
+            });
+        } catch (e) {
+            console.warn('⚠️ 排序消息元素失败:', e.message);
+        }
 
-        return allMessages.filter(el => this.platform.isUserMessage(el));
+        try {
+            return allMessages.filter(el => {
+                try {
+                    return this.platform.isUserMessage(el);
+                } catch (e) {
+                    return false;
+                }
+            });
+        } catch (e) {
+            console.warn('⚠️ 过滤用户消息失败:', e.message);
+            return [];
+        }
     }
 
     /**
@@ -1083,19 +1032,31 @@ class TimelineManager {
         const allMessages = [];
 
         for (const selector of selectors) {
-            const elements = document.querySelectorAll(selector);
-            elements.forEach(el => {
-                if (!allMessages.includes(el)) {
-                    allMessages.push(el);
-                }
-            });
+            try {
+                const elements = document.querySelectorAll(selector);
+                elements.forEach(el => {
+                    if (!allMessages.includes(el)) {
+                        allMessages.push(el);
+                    }
+                });
+            } catch (e) {
+                console.warn('⚠️ 查询元素失败:', selector, e.message);
+            }
         }
 
-        allMessages.sort((a, b) => {
-            const rectA = a.getBoundingClientRect();
-            const rectB = b.getBoundingClientRect();
-            return rectA.top - rectB.top;
-        });
+        try {
+            allMessages.sort((a, b) => {
+                try {
+                    const rectA = a.getBoundingClientRect();
+                    const rectB = b.getBoundingClientRect();
+                    return rectA.top - rectB.top;
+                } catch (e) {
+                    return 0;
+                }
+            });
+        } catch (e) {
+            console.warn('⚠️ 排序消息元素失败:', e.message);
+        }
 
         return allMessages;
     }
@@ -1264,35 +1225,49 @@ class TimelineManager {
      * @param {number} index 标记索引
      */
     jumpToMarker(index) {
-        const marker = this.markers[index];
-        if (!marker) return;
+        try {
+            const marker = this.markers[index];
+            if (!marker) return;
 
-        const targetElement = this.platform.getTargetElement(marker.element);
-        const scrollOffset = this.platform.getScrollOffset();
+            const targetElement = this.platform.getTargetElement(marker.element);
+            const scrollOffset = this.platform.getScrollOffset();
 
-        const scrollContainerSelector = this.platform.getScrollContainerSelector();
-        const scrollContainer = document.querySelector(scrollContainerSelector);
+            const scrollContainerSelector = this.platform.getScrollContainerSelector();
+            const scrollContainer = document.querySelector(scrollContainerSelector);
 
-        if (scrollContainer) {
-            const rect = targetElement.getBoundingClientRect();
-            const containerRect = scrollContainer.getBoundingClientRect();
-            const scrollTop = scrollContainer.scrollTop + (rect.top - containerRect.top) + scrollOffset;
-            
-            scrollContainer.scrollTo({
-                top: scrollTop,
-                behavior: 'smooth'
-            });
-        } else {
-            const rect = targetElement.getBoundingClientRect();
-            const scrollTop = window.scrollY + rect.top + scrollOffset;
-            
-            window.scrollTo({
-                top: scrollTop,
-                behavior: 'smooth'
-            });
+            if (scrollContainer) {
+                try {
+                    const rect = targetElement.getBoundingClientRect();
+                    const containerRect = scrollContainer.getBoundingClientRect();
+                    const scrollTop = scrollContainer.scrollTop + (rect.top - containerRect.top) + scrollOffset;
+                    
+                    scrollContainer.scrollTo({
+                        top: scrollTop,
+                        behavior: 'smooth'
+                    });
+                } catch (e) {
+                    console.warn('⚠️ 滚动到元素失败:', e.message);
+                    scrollContainer.scrollIntoView({ behavior: 'smooth' });
+                }
+            } else {
+                try {
+                    const rect = targetElement.getBoundingClientRect();
+                    const scrollTop = window.scrollY + rect.top + scrollOffset;
+                    
+                    window.scrollTo({
+                        top: scrollTop,
+                        behavior: 'smooth'
+                    });
+                } catch (e) {
+                    console.warn('⚠️ 窗口滚动失败:', e.message);
+                    targetElement.scrollIntoView({ behavior: 'smooth' });
+                }
+            }
+
+            this.setActiveMarker(index);
+        } catch (error) {
+            console.error('❌ jumpToMarker 失败:', error);
         }
-
-        this.setActiveMarker(index);
     }
 
     /**
@@ -1300,15 +1275,21 @@ class TimelineManager {
      * @param {number} index 标记索引
      */
     setActiveMarker(index) {
-        if (this.activeMarkerIndex === index) return;
-        
-        this.activeMarkerIndex = index;
-        
-        const dots = this.timelineBar.querySelectorAll('.timeline-dot:not(.clustered)');
-        dots.forEach((dot) => {
-            const dotIndex = parseInt(dot.dataset.markerIndex, 10);
-            dot.classList.toggle('active', dotIndex === index);
-        });
+        try {
+            if (this.activeMarkerIndex === index) return;
+            
+            this.activeMarkerIndex = index;
+            
+            if (!this.timelineBar) return;
+            
+            const dots = this.timelineBar.querySelectorAll('.timeline-dot:not(.clustered)');
+            dots.forEach((dot) => {
+                const dotIndex = parseInt(dot.dataset.markerIndex, 10);
+                dot.classList.toggle('active', dotIndex === index);
+            });
+        } catch (error) {
+            console.warn('⚠️ setActiveMarker 失败:', error.message);
+        }
     }
 
     /**
@@ -1316,23 +1297,27 @@ class TimelineManager {
      * @param {number} index 标记索引
      */
     toggleStar(index) {
-        const key = `${this.conversationId}-${index}`;
-        
-        if (this.stars.has(key)) {
-            this.stars.delete(key);
-            console.log(`⭐ 取消收藏: 消息 ${index + 1}`);
-        } else {
-            this.stars.add(key);
-            console.log(`⭐ 添加收藏: 消息 ${index + 1}`);
-        }
+        try {
+            const key = `${this.conversationId}-${index}`;
+            
+            if (this.stars.has(key)) {
+                this.stars.delete(key);
+                console.log(`⭐ 取消收藏: 消息 ${index + 1}`);
+            } else {
+                this.stars.add(key);
+                console.log(`⭐ 添加收藏: 消息 ${index + 1}`);
+            }
 
-        this.saveStars();
-        
-        if (this.markers[index]) {
-            this.markers[index].isStarred = this.stars.has(key);
+            this.saveStars();
+            
+            if (this.markers[index]) {
+                this.markers[index].isStarred = this.stars.has(key);
+            }
+            
+            this.renderMarkers();
+        } catch (error) {
+            console.error('❌ toggleStar 失败:', error);
         }
-        
-        this.renderMarkers();
     }
 
     /**
@@ -1357,40 +1342,58 @@ class TimelineManager {
      * @param {string} text 提示文本
      */
     showTooltip(x, y, text) {
-        if (!this.tooltip) return;
+        try {
+            if (!this.tooltip) return;
 
-        this.tooltip.textContent = text;
-        this.tooltip.style.display = 'block';
-        this.tooltip.style.opacity = '1';
-        this.tooltip.style.transform = 'scale(1)';
+            this.tooltip.textContent = text;
+            this.tooltip.style.display = 'block';
+            this.tooltip.style.opacity = '1';
+            this.tooltip.style.transform = 'scale(1)';
 
-        const tooltipRect = this.tooltip.getBoundingClientRect();
-        const margin = 10;
-        
-        let left = x + margin;
-        let top = y - tooltipRect.height / 2;
+            let tooltipWidth = 200;
+            let tooltipHeight = 40;
+            
+            try {
+                const tooltipRect = this.tooltip.getBoundingClientRect();
+                tooltipWidth = tooltipRect.width || 200;
+                tooltipHeight = tooltipRect.height || 40;
+            } catch (e) {
+                console.warn('⚠️ 获取提示框尺寸失败:', e.message);
+            }
+            
+            const margin = 10;
+            
+            let left = x + margin;
+            let top = y - tooltipHeight / 2;
 
-        if (left + tooltipRect.width > window.innerWidth) {
-            left = x - tooltipRect.width - margin;
+            if (left + tooltipWidth > window.innerWidth) {
+                left = x - tooltipWidth - margin;
+            }
+            if (top < 0) {
+                top = margin;
+            }
+            if (top + tooltipHeight > window.innerHeight) {
+                top = window.innerHeight - tooltipHeight - margin;
+            }
+
+            this.tooltip.style.left = `${left}px`;
+            this.tooltip.style.top = `${top}px`;
+        } catch (error) {
+            console.warn('⚠️ showTooltip 失败:', error.message);
         }
-        if (top < 0) {
-            top = margin;
-        }
-        if (top + tooltipRect.height > window.innerHeight) {
-            top = window.innerHeight - tooltipRect.height - margin;
-        }
-
-        this.tooltip.style.left = `${left}px`;
-        this.tooltip.style.top = `${top}px`;
     }
 
     /**
      * 隐藏工具提示
      */
     hideTooltip() {
-        if (this.tooltip) {
-            this.tooltip.style.opacity = '0';
-            this.tooltip.style.transform = 'scale(0.9)';
+        try {
+            if (this.tooltip) {
+                this.tooltip.style.opacity = '0';
+                this.tooltip.style.transform = 'scale(0.9)';
+            }
+        } catch (error) {
+            console.warn('⚠️ hideTooltip 失败:', error.message);
         }
     }
 
@@ -1401,56 +1404,78 @@ class TimelineManager {
      * @param {number} y Y 坐标
      */
     showClusterMenu(cluster, x, y) {
-        if (!this.clusterMenu) return;
+        try {
+            if (!this.clusterMenu) return;
 
-        this.clusterMenu.innerHTML = '';
-        this.clusterMenu.style.display = 'flex';
+            this.clusterMenu.innerHTML = '';
+            this.clusterMenu.style.display = 'flex';
 
-        cluster.markers.forEach((marker, index) => {
-            const item = document.createElement('button');
-            item.className = 'cluster-menu-item';
-            item.textContent = marker.summary;
-            item.dataset.markerIndex = marker.index;
+            cluster.markers.forEach((marker, index) => {
+                try {
+                    const item = document.createElement('button');
+                    item.className = 'cluster-menu-item';
+                    item.textContent = marker.summary;
+                    item.dataset.markerIndex = marker.index;
 
-            if (marker.isStarred) {
-                item.classList.add('starred');
-            }
+                    if (marker.isStarred) {
+                        item.classList.add('starred');
+                    }
 
-            item.addEventListener('click', (e) => {
-                e.stopPropagation();
-                this.jumpToMarker(marker.index);
-                this.hideClusterMenu();
+                    item.addEventListener('click', (e) => {
+                        e.stopPropagation();
+                        this.jumpToMarker(marker.index);
+                        this.hideClusterMenu();
+                    });
+
+                    this.clusterMenu.appendChild(item);
+                } catch (e) {
+                    console.warn('⚠️ 创建菜单项失败:', e.message);
+                }
             });
 
-            this.clusterMenu.appendChild(item);
-        });
+            let menuWidth = 250;
+            let menuHeight = 100;
+            
+            try {
+                const menuRect = this.clusterMenu.getBoundingClientRect();
+                menuWidth = menuRect.width || 250;
+                menuHeight = menuRect.height || 100;
+            } catch (e) {
+                console.warn('⚠️ 获取菜单尺寸失败:', e.message);
+            }
+            
+            const margin = 10;
+            
+            let left = x + margin;
+            let top = y;
 
-        const menuRect = this.clusterMenu.getBoundingClientRect();
-        const margin = 10;
-        
-        let left = x + margin;
-        let top = y;
+            if (left + menuWidth > window.innerWidth) {
+                left = x - menuWidth - margin;
+            }
+            if (top < 0) {
+                top = margin;
+            }
+            if (top + menuHeight > window.innerHeight) {
+                top = window.innerHeight - menuHeight - margin;
+            }
 
-        if (left + menuRect.width > window.innerWidth) {
-            left = x - menuRect.width - margin;
+            this.clusterMenu.style.left = `${left}px`;
+            this.clusterMenu.style.top = `${top}px`;
+        } catch (error) {
+            console.error('❌ showClusterMenu 失败:', error);
         }
-        if (top < 0) {
-            top = margin;
-        }
-        if (top + menuRect.height > window.innerHeight) {
-            top = window.innerHeight - menuRect.height - margin;
-        }
-
-        this.clusterMenu.style.left = `${left}px`;
-        this.clusterMenu.style.top = `${top}px`;
     }
 
     /**
      * 隐藏聚合菜单
      */
     hideClusterMenu() {
-        if (this.clusterMenu) {
-            this.clusterMenu.style.display = 'none';
+        try {
+            if (this.clusterMenu) {
+                this.clusterMenu.style.display = 'none';
+            }
+        } catch (error) {
+            console.warn('⚠️ hideClusterMenu 失败:', error.message);
         }
     }
 
@@ -1482,15 +1507,19 @@ class TimelineManager {
      * 当会话切换时调用
      */
     async refresh() {
-        const newConversationId = this.platform.extractConversationId(location.pathname);
-        
-        if (newConversationId !== this.conversationId) {
-            console.log(`🔄 会话切换: ${this.conversationId} -> ${newConversationId}`);
-            this.conversationId = newConversationId;
-            this.activeMarkerIndex = -1;
-            this.stars = this.loadStars();
-            this.setupIntersectionObserver();
-            await this.recalculateAndRenderMarkers();
+        try {
+            const newConversationId = this.platform.extractConversationId(location.pathname);
+            
+            if (newConversationId !== this.conversationId) {
+                console.log(`🔄 会话切换: ${this.conversationId} -> ${newConversationId}`);
+                this.conversationId = newConversationId;
+                this.activeMarkerIndex = -1;
+                this.stars = this.loadStars();
+                this.setupIntersectionObserver();
+                this.recalculateAndRenderMarkers();
+            }
+        } catch (error) {
+            console.error('❌ refresh 失败:', error);
         }
     }
 }
@@ -1686,12 +1715,20 @@ class GuardianProcess {
  * 启动守护进程
  */
 (function main() {
-    console.log('🚀 启动 Gemini Timeline Extension');
-    
-    const guardian = new GuardianProcess();
-    guardian.start();
+    try {
+        console.log('🚀 启动 Gemini Timeline Extension');
+        
+        const guardian = new GuardianProcess();
+        guardian.start();
 
-    window.addEventListener('beforeunload', () => {
-        guardian.stop();
-    });
+        window.addEventListener('beforeunload', () => {
+            try {
+                guardian.stop();
+            } catch (e) {
+                console.warn('⚠️ 停止守护进程时出错:', e.message);
+            }
+        });
+    } catch (error) {
+        console.error('❌ 主入口函数失败:', error);
+    }
 })();
