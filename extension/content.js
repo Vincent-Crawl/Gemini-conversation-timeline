@@ -4,6 +4,238 @@ console.log("📍 Current URL:", location.href);
 console.log("📂 Pathname:", location.pathname);
 
 /**
+ * 存储管理器 - 健壮的存储管理
+ * 支持 localStorage 回退到内存存储
+ * 解决无痕模式、存储禁用、内部错误等场景
+ */
+class StorageManager {
+    static STORAGE_KEY = 'gemini-timeline-stars';
+    
+    static _memoryFallback = null;
+    
+    static _isLocalStorageAvailable = null;
+    
+    static _isSessionStorageAvailable = null;
+    
+    /**
+     * 安全检测存储可用性
+     * @param {Storage} storage localStorage 或 sessionStorage
+     * @returns {boolean}
+     */
+    static _isStorageAvailable(storage) {
+        try {
+            if (!storage) return false;
+            
+            const testKey = '__storage_test_' + Date.now() + '__';
+            storage.setItem(testKey, '1');
+            const value = storage.getItem(testKey);
+            storage.removeItem(testKey);
+            
+            return value === '1';
+        } catch (e) {
+            console.warn('⚠️ 存储检测失败:', e.message);
+            return false;
+        }
+    }
+    
+    /**
+     * 检测 localStorage 是否可用
+     * @returns {boolean}
+     */
+    static isLocalStorageAvailable() {
+        if (this._isLocalStorageAvailable !== null) {
+            return this._isLocalStorageAvailable;
+        }
+        
+        try {
+            this._isLocalStorageAvailable = this._isStorageAvailable(localStorage);
+            if (this._isLocalStorageAvailable) {
+                console.log('✅ localStorage 可用');
+            } else {
+                console.warn('⚠️ localStorage 不可用');
+            }
+        } catch (e) {
+            console.warn('⚠️ localStorage 检测异常，将使用内存存储:', e.message);
+            this._isLocalStorageAvailable = false;
+        }
+        
+        return this._isLocalStorageAvailable;
+    }
+    
+    /**
+     * 检测 sessionStorage 是否可用
+     * @returns {boolean}
+     */
+    static isSessionStorageAvailable() {
+        if (this._isSessionStorageAvailable !== null) {
+            return this._isSessionStorageAvailable;
+        }
+        
+        try {
+            this._isSessionStorageAvailable = this._isStorageAvailable(sessionStorage);
+        } catch (e) {
+            console.warn('⚠️ sessionStorage 检测异常:', e.message);
+            this._isSessionStorageAvailable = false;
+        }
+        
+        return this._isSessionStorageAvailable;
+    }
+    
+    /**
+     * 初始化内存回退存储
+     */
+    static initMemoryFallback() {
+        if (!this._memoryFallback) {
+            this._memoryFallback = new Set();
+            
+            if (this.isSessionStorageAvailable()) {
+                try {
+                    const sessionData = sessionStorage.getItem(this.STORAGE_KEY);
+                    if (sessionData) {
+                        const parsed = JSON.parse(sessionData);
+                        if (Array.isArray(parsed)) {
+                            this._memoryFallback = new Set(parsed);
+                            console.log('✅ 从 sessionStorage 恢复数据');
+                        }
+                    }
+                } catch (e) {
+                    console.warn('⚠️ 从 sessionStorage 读取失败:', e.message);
+                }
+            }
+        }
+    }
+    
+    /**
+     * 安全地从 localStorage 获取数据
+     * @returns {Set<string>|null}
+     */
+    static _safeGetFromLocalStorage() {
+        try {
+            if (!this.isLocalStorageAvailable()) {
+                return null;
+            }
+            
+            const saved = localStorage.getItem(this.STORAGE_KEY);
+            if (!saved) {
+                return null;
+            }
+            
+            try {
+                const parsed = JSON.parse(saved);
+                if (Array.isArray(parsed)) {
+                    return new Set(parsed);
+                }
+            } catch (e) {
+                console.warn('⚠️ 收藏数据解析失败，将重置:', e.message);
+                try {
+                    localStorage.removeItem(this.STORAGE_KEY);
+                } catch {}
+            }
+        } catch (e) {
+            console.warn('⚠️ 从 localStorage 读取失败:', e.message);
+            this._isLocalStorageAvailable = false;
+        }
+        
+        return null;
+    }
+    
+    /**
+     * 安全地保存数据到 localStorage
+     * @param {Array<string>} data
+     * @returns {boolean}
+     */
+    static _safeSaveToLocalStorage(data) {
+        try {
+            if (!this.isLocalStorageAvailable()) {
+                return false;
+            }
+            
+            const jsonString = JSON.stringify(data);
+            localStorage.setItem(this.STORAGE_KEY, jsonString);
+            return true;
+        } catch (e) {
+            console.warn('⚠️ 保存到 localStorage 失败:', e.message);
+            this._isLocalStorageAvailable = false;
+            return false;
+        }
+    }
+    
+    /**
+     * 安全地保存数据到 sessionStorage
+     * @param {Array<string>} data
+     */
+    static _safeSaveToSessionStorage(data) {
+        if (!this.isSessionStorageAvailable()) {
+            return;
+        }
+        
+        try {
+            const jsonString = JSON.stringify(data);
+            sessionStorage.setItem(this.STORAGE_KEY, jsonString);
+        } catch (e) {
+            console.warn('⚠️ 保存到 sessionStorage 失败:', e.message);
+            this._isSessionStorageAvailable = false;
+        }
+    }
+    
+    /**
+     * 加载收藏数据
+     * @returns {Set<string>}
+     */
+    static load() {
+        const localStorageData = this._safeGetFromLocalStorage();
+        if (localStorageData !== null) {
+            return localStorageData;
+        }
+        
+        this.initMemoryFallback();
+        return new Set(this._memoryFallback);
+    }
+    
+    /**
+     * 保存收藏数据
+     * @param {Set<string>} stars 收藏集合
+     */
+    static save(stars) {
+        const data = stars instanceof Set ? [...stars] : Array.isArray(stars) ? stars : [];
+        
+        const savedToLocal = this._safeSaveToLocalStorage(data);
+        if (savedToLocal) {
+            return;
+        }
+        
+        console.log('💾 使用内存存储');
+        this.initMemoryFallback();
+        this._memoryFallback = new Set(data);
+        this._safeSaveToSessionStorage(data);
+    }
+    
+    /**
+     * 清除所有存储
+     */
+    static clear() {
+        try {
+            if (this.isLocalStorageAvailable()) {
+                localStorage.removeItem(this.STORAGE_KEY);
+            }
+        } catch (e) {
+            console.warn('⚠️ 清除 localStorage 失败:', e.message);
+        }
+        
+        try {
+            if (this.isSessionStorageAvailable()) {
+                sessionStorage.removeItem(this.STORAGE_KEY);
+            }
+        } catch (e) {
+            console.warn('⚠️ 清除 sessionStorage 失败:', e.message);
+        }
+        
+        this._memoryFallback = new Set();
+        console.log('🗑️ 所有存储已清除');
+    }
+}
+
+/**
  * 平台接口 - 定义不同平台需要实现的方法
  * 这是抽象层，允许 TimelineManager 与不同平台解耦
  */
@@ -1108,26 +1340,14 @@ class TimelineManager {
      * @returns {Set<string>}
      */
     loadStars() {
-        try {
-            const saved = localStorage.getItem('gemini-timeline-stars');
-            if (saved) {
-                return new Set(JSON.parse(saved));
-            }
-        } catch (e) {
-            console.warn('⚠️ 加载收藏数据失败:', e);
-        }
-        return new Set();
+        return StorageManager.load();
     }
 
     /**
      * 保存收藏数据
      */
     saveStars() {
-        try {
-            localStorage.setItem('gemini-timeline-stars', JSON.stringify([...this.stars]));
-        } catch (e) {
-            console.warn('⚠️ 保存收藏数据失败:', e);
-        }
+        StorageManager.save(this.stars);
     }
 
     /**
@@ -1363,7 +1583,7 @@ class GuardianProcess {
                 
                 this.currentPlatform = platform;
                 this.currentManager = new TimelineManager(platform);
-                this.currentManager.init();
+                this._safeInitManager(this.currentManager);
                 this.lastConversationId = platform.extractConversationId(location.pathname);
                 return;
             }
@@ -1374,13 +1594,41 @@ class GuardianProcess {
                 if (currentConversationId !== this.lastConversationId) {
                     console.log(`🔄 检测到会话变化: ${this.lastConversationId} -> ${currentConversationId}`);
                     this.lastConversationId = currentConversationId;
-                    this.currentManager.refresh();
+                    this._safeRefreshManager(this.currentManager);
                 }
             }
 
         } catch (error) {
             console.error('❌ GuardianProcess 检查出错:', error);
         }
+    }
+    
+    /**
+     * 安全初始化 TimelineManager
+     * @param {TimelineManager} manager
+     */
+    _safeInitManager(manager) {
+        if (!manager) return;
+        
+        Promise.resolve()
+            .then(() => manager.init())
+            .catch((error) => {
+                console.error('❌ TimelineManager 初始化失败:', error);
+            });
+    }
+    
+    /**
+     * 安全刷新 TimelineManager
+     * @param {TimelineManager} manager
+     */
+    _safeRefreshManager(manager) {
+        if (!manager) return;
+        
+        Promise.resolve()
+            .then(() => manager.refresh())
+            .catch((error) => {
+                console.error('❌ TimelineManager 刷新失败:', error);
+            });
     }
 
     /**
